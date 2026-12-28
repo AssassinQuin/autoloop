@@ -195,7 +195,7 @@ func TestRulesFileConfigField(t *testing.T) {
 
 	// spawn 侧：rules_file 配置优先；未配置沿用 exeDir/../rules.md 现状
 	run, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
-	if _, err := readRules(run, selfExe); err != nil {
+	if _, err := readRulesAt(run.RulesFile, selfExe); err != nil {
 		t.Fatalf("fallback must resolve exe-relative rules.md: %v", err)
 	}
 	alt := filepath.Join(t.TempDir(), "my-rules.md")
@@ -203,7 +203,7 @@ func TestRulesFileConfigField(t *testing.T) {
 		t.Fatal(err)
 	}
 	run.RulesFile = alt
-	data, err := readRules(run, selfExe)
+	data, err := readRulesAt(resolveRulesPath(run, agentCell()), selfExe)
 	if err != nil || !strings.Contains(string(data), "规则来自配置字段") {
 		t.Fatalf("rules_file must take priority, got err=%v data=%q", err, data)
 	}

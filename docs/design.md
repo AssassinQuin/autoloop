@@ -306,6 +306,27 @@ autoloop/
 
 **实现落点**：`queue add --decompose`；plan 格插入在取格扫描处（`runner.go`），目标格标记清除在 plan 结论落盘后；`agent.go` 选型点加 `worker_model` 一层；refill/retro/plan 插入时写 `planner_model`。
 
+## 19. 通用 agent 角色注册表（已实现，负责人 2026-12-28 指令）
+
+负责人指令：按真实运行分析——同一套 agent 配置既跑基础设施探查（单格 $20+）又跑代码生成又跑文档收口，不同性质的活该用不同的模型、工具与纪律；分发/任务/复盘各自成角色；配置通用化，各项目自配自己的 agent。
+
+**角色注册表**：config 新 `agents` 段，键是项目自定义的角色名，值是 `agent` 段同款字段的**稀疏覆盖**（缺席字段不覆盖）外加 `rules_file`（该角色专用纪律册）：
+
+```json
+"agents": {
+  "worker":  {"model": "…便宜模型…"},
+  "planner": {"model": "…更强模型…", "max_turns": 60},
+  "coder":   {"model": "…", "disallowed_tools": []},
+  "docs":    {"model": "…", "rules_file": "private/autoloop/rules-docs.md"}
+}
+```
+
+- **格子 → 角色**：格子 `agent` 字段（`queue add --agent <角色>`）优先；未写按 kind 取内置缺省——run/agent → `worker`，refill/retro/plan → `planner`。`worker`/`planner` 是内置角色名：不配=纯回落，配了=覆盖内置行为。
+- **生效参数** = `agent` 段为底座、`agents[角色]` 稀疏覆盖。模型优先级：格子 `model` > 角色 `model` > team 分层（planner 格已在插入时写 `planner_model` 进格子）> `agent.model`。§18 的 `team` 段由此成为「只分层模型」的糖衣，保留兼容。
+- **角色专用纪律册**：`rules_file` 配了就给该角色注入自己的规则全文（代码角色的工程纪律、文档角色的文风纪律各自一册），未配沿用全局。相对路径以配置目录为基准。
+- **校验**：`Run` 启动对整条队列核角色存在（内置 worker/planner 恒有效），未知角色拒绝启动并报出格 id；`queue add --agent` 同一口径当场拒。
+- 角色怎么划（coder/docs/infra/reviewer…）是项目自己的事——驱动器只管解析、覆盖与分发，不做角色语义。真实循环的分析结论：基础设施探查类格值得配低轮数+便宜模型（结论是读数不是产物），代码生成类格配强模型+全工具，文档收口类格配中档模型+专用纪律册。
+
 ## 来源
 
 - code.claude.com/docs/en/hooks、/headless、/cli-reference、/plugins/manifest-reference（hook 退出码与拦停上限、`onFailure`、压缩后重读、插件结构）。

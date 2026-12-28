@@ -31,6 +31,7 @@ type Cell struct {
 	TimeoutSec int      `json:"timeout_sec"`         // 0 取类缺省（run 3600 / agent 7200）
 	StopIf     string   `json:"stop_if"`             // 格子做完后跑；退出 0 整条循环停止
 	Model      string   `json:"model,omitempty"`     // 模型逐格覆盖；空=按角色分层回落（worker/planner）
+	Agent      string   `json:"agent,omitempty"`     // 角色名（agents 注册表或内置 worker/planner）；空=按 kind 缺省
 	Decompose  bool     `json:"decompose,omitempty"` // 大任务标记：轮到前先插 plan 格拆解；plan 结论后由驱动器清除
 	PlanFor    string   `json:"plan_for,omitempty"`  // plan 格专用：被拆格的 id
 	Status     string   `json:"status"`

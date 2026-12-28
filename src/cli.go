@@ -202,7 +202,7 @@ func cmdQueue(args []string) error {
 		fmt.Print(renderQueueText(q))
 		return nil
 	case "add":
-		return queueAdd(q, queuePath, args[1:])
+		return queueAdd(cfg, q, queuePath, args[1:])
 	case "rm":
 		if len(args) < 2 {
 			return fmt.Errorf("queue rm: need an id")
@@ -223,7 +223,7 @@ func cmdQueue(args []string) error {
 	}
 }
 
-func queueAdd(q *Queue, queuePath string, argv []string) error {
+func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 	fs := newFlagSet("queue add")
 	kind := fs.String("kind", "run", "run|agent|refill")
 	cmd := fs.String("cmd", "", "run 类要执行的命令")
@@ -234,6 +234,7 @@ func queueAdd(q *Queue, queuePath string, argv []string) error {
 	stopIf := fs.String("stop-if", "", "做完后的停机检查命令")
 	model := fs.String("model", "", "本格模型覆盖（缺省按角色分层：worker_model/agent.model，都空不传）")
 	decompose := fs.Bool("decompose", false, "大任务标记：轮到执行前先派拆解会话（仅 run/agent）")
+	agentRole := fs.String("agent", "", "角色名（agents 注册表或内置 worker/planner）；空=按 kind 缺省")
 	if err := fs.Parse(argv); err != nil {
 		return err
 	}
@@ -264,9 +265,12 @@ func queueAdd(q *Queue, queuePath string, argv []string) error {
 	if *decompose && *kind != "run" && *kind != "agent" {
 		return fmt.Errorf("queue add: --decompose applies to run|agent cells only")
 	}
+	if *agentRole != "" && !RoleKnown(cfg, *agentRole) {
+		return fmt.Errorf("queue add: unknown agent role %q (registered: %s)", *agentRole, registeredRoles(cfg))
+	}
 	q.Cells = append(q.Cells, &Cell{ID: id, Kind: *kind, Title: *title, Cmd: *cmd,
 		Brief: *brief, Verify: *verify, TimeoutSec: *timeout, StopIf: *stopIf, Model: *model,
-		Decompose: *decompose, Status: "pending"})
+		Agent: *agentRole, Decompose: *decompose, Status: "pending"})
 	if err := q.Save(queuePath); err != nil {
 		return err
 	}

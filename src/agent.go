@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -93,7 +94,8 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if err != nil {
 		return false, "shell resolve: " + err.Error(), "", nil, SessionUsage{}
 	}
-	rules, err := readRules(cfg, selfExe)
+	eff := effectiveAgent(cfg, cell)
+	rules, err := readRulesAt(resolveRulesPath(cfg, cell), selfExe)
 	if err != nil {
 		return false, "rules file: " + err.Error(), "", nil, SessionUsage{}
 	}
@@ -107,20 +109,23 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 
 	// stream-json + verbose：边跑边吐 JSONL 事件，驱动器实时写 live log——
 	// 旧的 --output-format json 攒到最后才出结果，tail 的人全程看不到格内推进
-	cmd := cfg.Agent.Cmd +
-		" --max-turns " + strconv.Itoa(cfg.Agent.MaxTurns) +
+	cmd := eff.Cmd +
+		" --max-turns " + strconv.Itoa(eff.MaxTurns) +
 		" --output-format stream-json --verbose" +
-		" --permission-mode " + cfg.Agent.PermissionMode
-	if len(cfg.Agent.AllowedTools) > 0 {
-		cmd += " --allowedTools " + strings.Join(cfg.Agent.AllowedTools, ",")
+		" --permission-mode " + eff.PermissionMode
+	if len(eff.AllowedTools) > 0 {
+		cmd += " --allowedTools " + strings.Join(eff.AllowedTools, ",")
 	}
-	if len(cfg.Agent.DisallowedTools) > 0 {
-		cmd += " --disallowedTools " + strings.Join(cfg.Agent.DisallowedTools, ",")
+	if len(eff.DisallowedTools) > 0 {
+		cmd += " --disallowedTools " + strings.Join(eff.DisallowedTools, ",")
 	}
-	// 模型选型：cell.Model 逐格覆盖；执行格缺省走 team.worker_model（团队分层），
-	// 再回落 agent.model；都空则不传（行为与从前一致）。模型名不硬编码——选什么模型是配置的事
+	// 模型选型：cell.Model 逐格覆盖；角色覆盖次之；执行格缺省走 team.worker_model
+	//（团队分层），再回落 agent.model；都空则不传。模型名不硬编码——选型是配置的事
 	if model := cell.Model; model == "" {
-		model = cfg.Team.WorkerModel
+		model = eff.Model
+		if model == "" && roleFor(cell) == "worker" {
+			model = cfg.Team.WorkerModel
+		}
 		if model == "" {
 			model = cfg.Agent.Model
 		}
@@ -133,8 +138,8 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	// MCP 白名单：驱动器自己解析每个名字的定义（user 级 → 插件清单），生成临时
 	// 配置（0600）再用 --strict-mcp-config 独占挂载——项目不再手写 mcp 配置文件。
 	// 解析不到 → 显性失败（validate 同样拦），绝不静默降级
-	if len(cfg.Agent.MCPAllow) > 0 {
-		defs, _, err := resolveMCPAllow(cfg.Agent.MCPAllow)
+	if len(eff.MCPAllow) > 0 {
+		defs, _, err := resolveMCPAllow(eff.MCPAllow)
 		if err != nil {
 			return false, "mcp_allow resolve: " + err.Error(), "", nil, SessionUsage{}
 		}
@@ -146,7 +151,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		cmd += " --strict-mcp-config --mcp-config " + quoteIfNeeded(mcpFile)
 	}
 	// bundled_skills=false：驱动器生成最小 settings（0600），项目不再手写 settings 文件
-	if !cfg.Agent.BundledSkills {
+	if !eff.BundledSkills {
 		settingsFile, err := writeTempJSON(cfg.Workdir, "settings-agent-*.json", map[string]any{"disableBundledSkills": true})
 		if err != nil {
 			return false, "settings write: " + err.Error(), "", nil, SessionUsage{}
@@ -155,7 +160,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		cmd += " --settings " + quoteIfNeeded(settingsFile)
 	}
 	// extra_args 逐字追加在最末（负责人自己拼旗标，驱动器不解释不改写）
-	for _, a := range cfg.Agent.ExtraArgs {
+	for _, a := range eff.ExtraArgs {
 		cmd += " " + a
 	}
 	env := envSlice(cfg.Env)
@@ -164,7 +169,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		// 但 flag 值与路径一律短格式，再关改写兜底
 		env = append(env, "MSYS_NO_PATHCONV=1")
 	}
-	timeout, budgetCut := agentTimeout(cfg, cell)
+	timeout, budgetCut := agentTimeout(eff, cell)
 	if err := ctx.Err(); err != nil {
 		return false, "cancelled before agent", "", nil, SessionUsage{}
 	}
@@ -180,8 +185,8 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	lastToolNano.Store(time.Now().UnixNano())
 	stopQ := make(chan struct{})
 	defer close(stopQ)
-	if cfg.Agent.QuietMinutes > 0 {
-		q := time.Duration(cfg.Agent.QuietMinutes) * time.Minute
+	if eff.QuietMinutes > 0 {
+		q := time.Duration(eff.QuietMinutes) * time.Minute
 		go func() {
 			tick := time.NewTicker(time.Second)
 			defer tick.Stop()
@@ -246,7 +251,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		tail = "no result JSON from agent session"
 		if timedOut {
 			// 预算砍与普通超时分开报；reason=budget-timeout 随 tail 进 journal note
-			tail = timeoutTail(budgetCut, cfg.Agent.MaxWallMinutes, out)
+			tail = timeoutTail(budgetCut, eff.MaxWallMinutes, out)
 		}
 		tail += "\n" + lastLines(string(out), 20)
 	} else if normalEnd {
@@ -267,13 +272,13 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 
 // agentTimeout 算会话超时：格超时与 max_wall_minutes 墙钟预算取小者；
 // 预算生效时 budgetCut=true（到点由看门狗整组杀掉，失败说明带 reason=budget-timeout）。
-func agentTimeout(cfg Config, cell *Cell) (time.Duration, bool) {
+func agentTimeout(agent AgentCfg, cell *Cell) (time.Duration, bool) {
 	timeout := defaultAgentTimeout
 	if cell.TimeoutSec > 0 {
 		timeout = time.Duration(cell.TimeoutSec) * time.Second
 	}
-	if cfg.Agent.MaxWallMinutes > 0 {
-		wall := time.Duration(cfg.Agent.MaxWallMinutes) * time.Minute
+	if agent.MaxWallMinutes > 0 {
+		wall := time.Duration(agent.MaxWallMinutes) * time.Minute
 		if wall < timeout {
 			return wall, true
 		}
@@ -377,9 +382,101 @@ func resultLooksInfra(m map[string]any) bool {
 	return isErr
 }
 
-func readRules(cfg Config, selfExe string) ([]byte, error) {
-	if cfg.RulesFile != "" {
-		return os.ReadFile(cfg.RulesFile)
+// builtinRoles 内置角色名；agents 段可按同名覆盖其行为，未配置=纯回落。
+var builtinRoles = map[string]bool{"worker": true, "planner": true}
+
+// RoleKnown 角色是否存在（内置或注册表）。
+func RoleKnown(cfg Config, role string) bool {
+	return builtinRoles[role] || cfg.Agents[role] != nil
+}
+
+// registeredRoles 报错用的已注册角色清单（内置 + 项目自定义）。
+func registeredRoles(cfg Config) string {
+	names := make([]string, 0, len(cfg.Agents)+2)
+	for name := range builtinRoles {
+		names = append(names, name)
+	}
+	for name := range cfg.Agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ",")
+}
+
+// roleFor 格子生效角色：格子自报优先，未写按 kind 取内置缺省。
+func roleFor(cell *Cell) string {
+	if cell.Agent != "" {
+		return cell.Agent
+	}
+	switch cell.Kind {
+	case "refill", "retro", "plan":
+		return "planner"
+	default:
+		return "worker"
+	}
+}
+
+// applyOverrides 角色覆盖是稀疏的：缺席字段（指针 nil / 切片 nil）保留底座值。
+func applyOverrides(base AgentCfg, ov *rawAgent) AgentCfg {
+	if ov == nil {
+		return base
+	}
+	if ov.Cmd != nil {
+		base.Cmd = *ov.Cmd
+	}
+	if ov.MaxTurns != nil {
+		base.MaxTurns = *ov.MaxTurns
+	}
+	if ov.PermissionMode != nil {
+		base.PermissionMode = *ov.PermissionMode
+	}
+	if ov.AllowedTools != nil {
+		base.AllowedTools = ov.AllowedTools
+	}
+	if ov.DisallowedTools != nil {
+		base.DisallowedTools = ov.DisallowedTools
+	}
+	if ov.ExtraArgs != nil {
+		base.ExtraArgs = ov.ExtraArgs
+	}
+	if ov.MaxWallMinutes != nil {
+		base.MaxWallMinutes = *ov.MaxWallMinutes
+	}
+	if ov.QuietMinutes != nil {
+		base.QuietMinutes = *ov.QuietMinutes
+	}
+	if ov.Model != nil {
+		base.Model = *ov.Model
+	}
+	if ov.MCPAllow != nil {
+		base.MCPAllow = ov.MCPAllow
+	}
+	if ov.BundledSkills != nil {
+		base.BundledSkills = *ov.BundledSkills
+	}
+	if ov.RulesFile != nil {
+		base.RulesFile = *ov.RulesFile
+	}
+	return base
+}
+
+// effectiveAgent 格子生效的 agent 参数：agent 段为底座、agents[角色] 稀疏覆盖。
+func effectiveAgent(cfg Config, cell *Cell) AgentCfg {
+	return applyOverrides(cfg.Agent, cfg.Agents[roleFor(cell)])
+}
+
+// resolveRulesPath 角色专用纪律册 > 全局 rules_file > 空（exe 旁兜底由读取方处理）。
+func resolveRulesPath(cfg Config, cell *Cell) string {
+	role := roleFor(cell)
+	if ov := cfg.Agents[role]; ov != nil && ov.RulesFile != nil && *ov.RulesFile != "" {
+		return *ov.RulesFile
+	}
+	return cfg.RulesFile
+}
+
+func readRulesAt(path, selfExe string) ([]byte, error) {
+	if path != "" {
+		return os.ReadFile(path)
 	}
 	return readRulesFile(selfExe)
 }

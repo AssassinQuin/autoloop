@@ -22,6 +22,7 @@ type AgentCfg struct {
 	ExtraArgs       []string `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）；逃生舱
 	MaxWallMinutes  int      `json:"max_wall_minutes"` // 墙钟预算（分钟），0=off；到点杀会话按失败重试
 	QuietMinutes    int      `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
+	RulesFile       string   `json:"-"`                // 角色生效的纪律册路径；由角色覆盖解析，序列化不落盘
 }
 
 // AdmitCfg 是机器守护命令与等待口径。
@@ -51,14 +52,15 @@ type Config struct {
 	MinWindow     int
 	MaxAttempts   int
 	MaxRetries    int
-	LessonsFile   string  // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
-	RulesFile     string  // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
-	RetroEvery    int     // 每完成 N 格插一格复盘；0=关（缺省）。全部项目级配置，autoloop.json 里的键
-	MaxRetros     int     // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
-	Notify        string  // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
-	ReportMinutes int     // 定期进度报告墙钟间隔（分钟）；0=关
-	MaxCostUSD    float64 // 费用闸：队列累计成本触顶（美元）即停机；0=关
-	Team          TeamCfg // 角色模型分层；两键皆空=团队分层关
+	LessonsFile   string               // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
+	RulesFile     string               // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
+	RetroEvery    int                  // 每完成 N 格插一格复盘；0=关（缺省）。全部项目级配置，autoloop.json 里的键
+	MaxRetros     int                  // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
+	Notify        string               // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
+	ReportMinutes int                  // 定期进度报告墙钟间隔（分钟）；0=关
+	MaxCostUSD    float64              // 费用闸：队列累计成本触顶（美元）即停机；0=关
+	Team          TeamCfg              // 角色模型分层；两键皆空=团队分层关
+	Agents        map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -76,24 +78,25 @@ const (
 )
 
 type rawConfig struct {
-	Workdir       *string           `json:"workdir"`
-	Binding       *string           `json:"binding"`
-	Shell         *string           `json:"shell"`
-	Env           map[string]string `json:"env"`
-	Agent         *rawAgent         `json:"agent"`
-	Admit         *rawAdmit         `json:"admit"`
-	Preflight     []string          `json:"preflight"`
-	MinWindow     *int              `json:"min_window"`
-	MaxAttempts   *int              `json:"max_attempts"`
-	MaxRetries    *int              `json:"max_retries"`
-	LessonsFile   *string           `json:"lessons_file"`
-	RulesFile     *string           `json:"rules_file"`
-	RetroEvery    *int              `json:"retro_every"`
-	MaxRetros     *int              `json:"max_retros"`
-	Notify        *string           `json:"notify"`
-	ReportMinutes *int              `json:"report_minutes"`
-	MaxCostUSD    *float64          `json:"max_cost_usd"`
-	Team          *rawTeam          `json:"team"`
+	Workdir       *string              `json:"workdir"`
+	Binding       *string              `json:"binding"`
+	Shell         *string              `json:"shell"`
+	Env           map[string]string    `json:"env"`
+	Agent         *rawAgent            `json:"agent"`
+	Admit         *rawAdmit            `json:"admit"`
+	Preflight     []string             `json:"preflight"`
+	MinWindow     *int                 `json:"min_window"`
+	MaxAttempts   *int                 `json:"max_attempts"`
+	MaxRetries    *int                 `json:"max_retries"`
+	LessonsFile   *string              `json:"lessons_file"`
+	RulesFile     *string              `json:"rules_file"`
+	RetroEvery    *int                 `json:"retro_every"`
+	MaxRetros     *int                 `json:"max_retros"`
+	Notify        *string              `json:"notify"`
+	ReportMinutes *int                 `json:"report_minutes"`
+	MaxCostUSD    *float64             `json:"max_cost_usd"`
+	Team          *rawTeam             `json:"team"`
+	Agents        map[string]*rawAgent `json:"agents"` // 角色注册表：角色名 → agent 段的稀疏覆盖
 }
 
 type rawTeam struct {
@@ -113,6 +116,15 @@ type rawAgent struct {
 	Model           *string  `json:"model"`
 	MCPAllow        []string `json:"mcp_allow"`
 	BundledSkills   *bool    `json:"bundled_skills"`
+	RulesFile       *string  `json:"rules_file"` // 角色专用纪律册；仅 agents 段用，全局 agent 段不认
+}
+
+// agentKnownKeys 是 agent 段与 agents 角色覆盖共用的合法键。
+var agentKnownKeys = map[string]bool{
+	"cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
+	"disallowed_tools": true, "extra_args": true, "max_wall_minutes": true,
+	"quiet_minutes": true, "model": true, "mcp_allow": true, "bundled_skills": true,
+	"rules_file": true,
 }
 
 type rawAdmit struct {
@@ -142,7 +154,7 @@ func LoadConfig(path string) (Config, error) {
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
 		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true,
-		"team": true,
+		"team": true, "agents": true,
 	}
 	for k := range keys {
 		if !known[k] {
@@ -151,16 +163,18 @@ func LoadConfig(path string) (Config, error) {
 	}
 	// 嵌套对象同样扫未知键：拼错的 agent.max_turms 会被结构化解码静默丢掉——
 	// 比如 max_wall_minute 少个 s，预算闸就悄悄失效了
+	globalAgentKnown := map[string]bool{}
+	for k := range agentKnownKeys {
+		if k != "rules_file" { // 纪律册覆盖只属于 agents 角色，全局 agent 段不认
+			globalAgentKnown[k] = true
+		}
+	}
 	nested := []struct {
 		name  string
 		value any
 		known map[string]bool
 	}{
-		{"agent", keys["agent"], map[string]bool{
-			"cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
-			"disallowed_tools": true, "extra_args": true, "max_wall_minutes": true,
-			"quiet_minutes": true, "model": true, "mcp_allow": true, "bundled_skills": true,
-		}},
+		{"agent", keys["agent"], globalAgentKnown},
 		{"admit", keys["admit"], map[string]bool{
 			"cmd": true, "interval_sec": true, "max_wait_sec": true,
 		}},
@@ -173,6 +187,18 @@ func LoadConfig(path string) (Config, error) {
 			for k := range m {
 				if !n.known[k] {
 					errs = append(errs, fmt.Sprintf("%s: unknown key %q", n.name, k))
+				}
+			}
+		}
+	}
+	// agents 角色注册表：逐角色扫未知键
+	if roleMap, ok := keys["agents"].(map[string]any); ok {
+		for role, obj := range roleMap {
+			if m, ok := obj.(map[string]any); ok {
+				for k := range m {
+					if !agentKnownKeys[k] {
+						errs = append(errs, fmt.Sprintf("agents.%s: unknown key %q", role, k))
+					}
 				}
 			}
 		}
@@ -268,6 +294,7 @@ func LoadConfig(path string) (Config, error) {
 			cfg.Team.WorkerModel = *raw.Team.WorkerModel
 		}
 	}
+	cfg.Agents = raw.Agents
 
 	if raw.Agent == nil {
 		errs = append(errs, "agent: required")
@@ -358,6 +385,12 @@ func LoadConfig(path string) (Config, error) {
 	for _, p := range []*string{&cfg.Workdir, &cfg.Binding, &cfg.RulesFile, &cfg.LessonsFile} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(cfg.Root, *p)
+		}
+	}
+	// 角色专用纪律册同口径
+	for _, ov := range cfg.Agents {
+		if ov != nil && ov.RulesFile != nil && *ov.RulesFile != "" && !filepath.IsAbs(*ov.RulesFile) {
+			*ov.RulesFile = filepath.Join(cfg.Root, *ov.RulesFile)
 		}
 	}
 	return cfg, nil

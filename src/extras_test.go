@@ -127,17 +127,17 @@ func TestAttemptResetsOnReAdd(t *testing.T) {
 
 func TestAgentTimeoutBudget(t *testing.T) {
 	// 预算 < 格超时 → 生效并标记 budgetCut
-	d, cut := agentTimeout(Config{Agent: AgentCfg{MaxWallMinutes: 2}}, &Cell{TimeoutSec: 3600})
+	d, cut := agentTimeout(AgentCfg{MaxWallMinutes: 2}, &Cell{TimeoutSec: 3600})
 	if d != 2*time.Minute || !cut {
 		t.Fatalf("wall budget should win: %v cut=%v", d, cut)
 	}
 	// 格超时 < 预算 → 格超时生效，不算预算砍
-	d, cut = agentTimeout(Config{Agent: AgentCfg{MaxWallMinutes: 90}}, &Cell{TimeoutSec: 1800})
+	d, cut = agentTimeout(AgentCfg{MaxWallMinutes: 90}, &Cell{TimeoutSec: 1800})
 	if d != 30*time.Minute || cut {
 		t.Fatalf("cell timeout should win: %v cut=%v", d, cut)
 	}
 	// 0=off
-	d, cut = agentTimeout(Config{}, &Cell{})
+	d, cut = agentTimeout(AgentCfg{}, &Cell{})
 	if d != defaultAgentTimeout || cut {
 		t.Fatalf("0 must disable budget: %v cut=%v", d, cut)
 	}

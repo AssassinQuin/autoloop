@@ -32,6 +32,8 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **refill / retro / plan（`runcell.go`）**：活格不足 `min_window` 派 refill 格（不拦停，§12 裁决 1）；每完成 `retro_every` 格插 retro 复盘格（§15，缺省关）；带 `decompose` 标记的格轮到前插 plan 拆解格（§18，拆成带各自验证的子格或原格照跑）。三者都不计入活格数，插入时写 `team.planner_model`；执行格缺省模型选型 逐格 `model` > `team.worker_model` > `agent.model`（`agent.go`）。
 
+**agent 角色注册表（§19）**：`agents` 段角色名 → `agent` 段稀疏覆盖 + 可选 `rules_file` 角色专用纪律册。格子 `agent` 字段（`--agent`）指定角色，未写按 kind 缺省（run/agent→worker，refill/retro/plan→planner）；生效参数 = agent 底座 + 角色覆盖（`effectiveAgent`/`resolveRulesPath`，`agent.go`）。未知角色 Run 启动与 queue add 双侧拦截。
+
 **通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。项目用它接系统通知、webhook 或每事件点的 git 自动同步（脚本放各项目 workdir，不入库）。
 
 **锁与停机**：`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。

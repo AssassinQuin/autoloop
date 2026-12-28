@@ -290,6 +290,17 @@ func (r *runner) insertRetro(selfExe string) bool {
 	return true
 }
 
+// unknownRoles 队列里引用了未注册角色的格（内置 worker/planner 恒有效）。
+func unknownRoles(cfg Config, q *Queue) []string {
+	var bad []string
+	for _, c := range q.Cells {
+		if c.Agent != "" && !RoleKnown(cfg, c.Agent) {
+			bad = append(bad, c.ID+"→"+c.Agent)
+		}
+	}
+	return bad
+}
+
 // planTarget 第一个带拆解标记的 pending 格的下标；同时已有活动 plan 格时返回 -1
 // （每格至多一个拆解会话在途）。返回 -1 表示无拆解需求。
 func (r *runner) planTarget() int {
@@ -502,6 +513,10 @@ func Run(ctx context.Context, cfgPath string) error {
 		if c.Status == "running" {
 			c.Status = "pending"
 		}
+	}
+	// 角色注册表校验：未知角色发车前拦下，报出格 id——不等到那格 spawn 才炸
+	if bad := unknownRoles(cfg, queue); len(bad) > 0 {
+		return fmt.Errorf("unknown agent role(s) in queue: %s", strings.Join(bad, ", "))
 	}
 	r := &runner{cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
 		fmt.Println(stampLog(f, a...))
