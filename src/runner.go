@@ -47,6 +47,21 @@ func (q *Queue) Next() *Cell {
 	return nil
 }
 
+// BlockedHead 队首（第一个非 done 格）是 blocked 时返回其 id——整条循环停，不跳格（§7.7），
+// 重启后同样成立：不绕过堵住的格去跑后面的。
+func (q *Queue) BlockedHead() string {
+	for _, c := range q.Cells {
+		if c.Status == "done" {
+			continue
+		}
+		if c.Status == "blocked" {
+			return c.ID
+		}
+		return ""
+	}
+	return ""
+}
+
 // LiveCount 活格数：非 done、非 blocked、refill 格不计（它自己补的是别的格）。
 func (q *Queue) LiveCount() int {
 	n := 0
@@ -230,8 +245,8 @@ func (r *runner) renderPanel() string {
 	}
 	for _, c := range r.queue.Cells {
 		note := c.Note
-		if len(note) > 80 {
-			note = note[:80]
+		if r := []rune(note); len(r) > 80 {
+			note = string(r[:80]) + "…" // 按 rune 截断，中文不乱码（评审2 R17）
 		}
 		fmt.Fprintf(&b, "- %s [%s] %s %s（重试 %d）\n", c.ID, c.Kind, c.Status, note, c.Retries)
 	}
@@ -244,6 +259,10 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 	// 本格尝试数自增（queue add 重建格时归零，attempt 从 1 起算——队列全局计数只管预算）
 	cell.Attempts++
 	giveupPath := filepath.Join(r.workdir, "GIVEUP-"+cell.ID+".md")
+	// 残留的放弃文件先清掉再开跑：blocked 格被人复位重跑时，旧 GIVEUP 不该判这一次的生死（评审2 R3）
+	if err := os.Remove(giveupPath); err == nil && r.logf != nil {
+		r.logf("cell %s: 清除残留 %s", cell.ID, filepath.Base(giveupPath))
+	}
 	switch cell.Kind {
 	case "run":
 		pass, tail, logPath := RunRunCell(ctx, r.cfg, cell, cell.Attempts)
@@ -292,9 +311,9 @@ func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (bool, string) {
 	return true, tail
 }
 
-// lastFailNote 上次失败给进提示词的证据。
+// lastFailNote 上次失败给进提示词的证据：重试格带上次验证尾部。
 func lastFailNote(cell *Cell) string {
-	if cell.Status == "red" && cell.Note != "" {
+	if cell.Retries > 0 && cell.Note != "" { // 建提示词时本格已标 running——看重试数+验证尾部，不看 Status（评审2 R1）
 		return cell.Note
 	}
 	return ""
@@ -340,6 +359,13 @@ func Run(ctx context.Context, cfgPath string) error {
 
 	selfExe, _ := os.Executable()
 
+	// 新一次 run = 重新发车：残留的 STOP 与旧面板清掉，否则上次停机后永远起不来（评审2 R3）
+	if err := os.Remove(filepath.Join(cfg.Workdir, "STOP")); err == nil {
+		r.logf("清除残留 STOP——本次 run 视为重新发车")
+	}
+	if err := os.Remove(filepath.Join(cfg.Workdir, "NEEDS-ATTENTION.md")); err == nil {
+		r.logf("清除旧 NEEDS-ATTENTION.md")
+	}
 	for {
 		if reason := r.stopFilePresent(); reason != "" {
 			r.needsAttention(reason, "STOP 文件出现，负责人请求停止")
@@ -350,6 +376,11 @@ func Run(ctx context.Context, cfgPath string) error {
 		}
 		if reason := r.budgetExceeded(); reason != "" {
 			r.needsAttention(reason, fmt.Sprintf("尝试已达上限 %d", r.cfg.MaxAttempts))
+			return nil
+		}
+		if bid := r.queue.BlockedHead(); bid != "" {
+			// 不跳格（§7.7）跨重启同样成立：队首 blocked 就停，等人处理，不绕过去跑后面的格（评审2 R4）
+			r.needsAttention("blocked-head", "队首格 "+bid+" 处于 blocked——处理（改回 pending 或删格）后再发车")
 			return nil
 		}
 		// 机器守护：每轮开头都跑（Review I1——启动时跑一次挡不住格与格之间机器变红）
@@ -382,20 +413,24 @@ func Run(ctx context.Context, cfgPath string) error {
 		r.logf("cell %s attempt %d: %s", cell.ID, cell.Attempts+1, cell.Title)
 
 		oc := r.executeCell(ctx, cell, selfExe)
-		if cell.Kind == "agent" || cell.Kind == "refill" {
-			// 会话可能经 queue add 改过盘上的队列——重读合并，内存状态对已有 id 说了算
-			// （Review C1：不重读则补格会话写的新格被下一次 save 覆盖丢失）
-			if err := r.reloadMerged(queuePath); err != nil {
-				// 盘上状态可疑（写坏/被清）时停机——拿内存态覆盖会把会话补的格一起抹掉
-				r.needsAttention("queue-reload", "会话后重读队列失败："+err.Error())
+		// 任何格跑完都重读合并——queue add 不只在会话里发生，人随时可以补格；
+		// 不重读则新格被下一次 save 覆盖丢失（Review C1 扩展到全部格子，评审2 R5）
+		isSession := cell.Kind == "agent" || cell.Kind == "refill"
+		if err := r.reloadMerged(queuePath); err != nil {
+			if isSession {
+				// 盘上状态可疑（写坏/被清）时停机——拿内存态覆盖会把补的格一起抹掉
+				r.needsAttention("queue-reload", "格子跑完后重读队列失败："+err.Error())
 				return err
 			}
-			// 合并后 cell 指针可能已被换掉，取回本格的最新指针
-			for _, c := range r.queue.Cells {
-				if c.ID == cell.ID {
-					cell = c
-					break
-				}
+			if r.logf != nil {
+				r.logf("run 格后重读队列失败，继续（save 失败仍会显性停机）：%v", err)
+			}
+		}
+		// 合并后 cell 指针可能已被换掉，取回本格的最新指针
+		for _, c := range r.queue.Cells {
+			if c.ID == cell.ID {
+				cell = c
+				break
 			}
 		}
 		if ctx.Err() != nil {
@@ -457,6 +492,7 @@ func (r *runner) reloadMerged(path string) error {
 	}
 	for _, c := range disk.Cells {
 		if !known[c.ID] {
+			c.Status = "pending" // 外来格一律按待做处理——状态字段归驱动器
 			r.queue.Cells = append(r.queue.Cells, c)
 		}
 	}

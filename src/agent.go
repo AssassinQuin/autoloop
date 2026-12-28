@@ -139,7 +139,8 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		if err != nil {
 			return false, "mcp config write: " + err.Error(), "", nil, SessionUsage{}
 		}
-		cmd += " --strict-mcp-config --mcp-config " + mcpFile
+		defer os.Remove(mcpFile) // 临时白名单可能含凭证，会话结束即删（评审2 R9）
+		cmd += " --strict-mcp-config --mcp-config " + quoteIfNeeded(mcpFile)
 	}
 	// bundled_skills=false：驱动器生成最小 settings（0600），项目不再手写 settings 文件
 	if !cfg.Agent.BundledSkills {
@@ -147,7 +148,8 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		if err != nil {
 			return false, "settings write: " + err.Error(), "", nil, SessionUsage{}
 		}
-		cmd += " --settings " + settingsFile
+		defer os.Remove(settingsFile)
+		cmd += " --settings " + quoteIfNeeded(settingsFile)
 	}
 	// extra_args 逐字追加在最末（负责人自己拼旗标，驱动器不解释不改写）
 	for _, a := range cfg.Agent.ExtraArgs {
@@ -233,13 +235,9 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		u = extractUsage(m)
 	}
 	normalEnd = ok && !timedOut
-	// Review I2：结果带 is_error:true（API/登录态类故障）= 基础设施故障——
-	// 会话正常退出但产物不可信，烧格子重试只会把坏格标成 blocked
-	if normalEnd {
-		if isErr, _ := m["is_error"].(bool); isErr {
-			normalEnd = false
-			tail = "result carries is_error:true (session-level failure, not a cell failure)"
-		}
+	if normalEnd && resultLooksInfra(m) {
+		normalEnd = false
+		tail = "result carries is_error:true (session-level failure, not a cell failure)"
 	}
 	if !normalEnd && tail == "" {
 		tail = "no result JSON from agent session"
@@ -363,6 +361,19 @@ func appendToolsDedup(tools []string, seen map[string]bool, names []string) []st
 // 仓库根与 dist/autoloop 布局都成立。
 // readRules 取规则全文：rules_file 配置优先（一等配置，不再绑死二进制位置——
 // 二进制拷走或换目录时配置路径不受影响）；未配置沿用 exeDir/../rules.md 现状。
+// resultLooksInfra 结果事件是否按基础设施故障处理。subtype 优先于 is_error：
+// 新版 claude 对「轮数用满」（error_max_turns）也带 is_error:true，而 §7.7 已定
+// 轮数用满算格子红（交给验证命令判定），不是基础设施故障；其余 is_error:true
+// （API/登录态类故障）仍是基础设施故障——会话正常退出但产物不可信，烧格子重试
+// 只会把坏格标成 blocked。
+func resultLooksInfra(m map[string]any) bool {
+	if st, _ := m["subtype"].(string); st == "error_max_turns" {
+		return false
+	}
+	isErr, _ := m["is_error"].(bool)
+	return isErr
+}
+
 func readRules(cfg Config, selfExe string) ([]byte, error) {
 	if cfg.RulesFile != "" {
 		return os.ReadFile(cfg.RulesFile)

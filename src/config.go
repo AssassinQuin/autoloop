@@ -285,6 +285,12 @@ func LoadConfig(path string) (Config, error) {
 	if err == nil {
 		cfg.Root = filepath.Dir(absCfg)
 	}
+	// 相对路径以配置文件所在目录为基准（评审2 R14）——从任何目录调 run/status 都指向同一份状态
+	for _, p := range []*string{&cfg.Workdir, &cfg.Binding, &cfg.RulesFile, &cfg.LessonsFile} {
+		if *p != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(cfg.Root, *p)
+		}
+	}
 	return cfg, nil
 }
 

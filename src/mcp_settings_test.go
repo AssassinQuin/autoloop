@@ -133,20 +133,9 @@ func TestBundledSkillsSettings(t *testing.T) {
 	if !normal {
 		t.Fatal("setup should end normally")
 	}
-	matches, err := filepath.Glob(filepath.Join(cfg.Workdir, "settings-agent-*.json"))
-	if err != nil || len(matches) == 0 {
-		t.Fatalf("driver must generate a settings file in workdir: %v %v", err, matches)
-	}
-	data, err := os.ReadFile(matches[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var s map[string]any
-	if err := json.Unmarshal(data, &s); err != nil || s["disableBundledSkills"] != true {
-		t.Fatalf("settings file should only carry disableBundledSkills:true, got %s", data)
-	}
-	if fi, err := os.Stat(matches[0]); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("temp settings file must be 0600, got %v", fi.Mode().Perm())
+	// 评审2 R9：settings 是一次性临时文件，会话结束即删——盘上不残留，旗标必须指到它
+	if m, _ := filepath.Glob(filepath.Join(cfg.Workdir, "settings-agent-*.json")); len(m) != 0 {
+		t.Fatalf("temp settings file must be removed after the session, found %v", m)
 	}
 	args := argsOf(t, cfg)
 	settingsFlag := -1
@@ -155,8 +144,29 @@ func TestBundledSkillsSettings(t *testing.T) {
 			settingsFlag = i
 		}
 	}
-	if settingsFlag < 0 || args[settingsFlag+1] != matches[0] {
-		t.Fatalf("spawn must point --settings at the generated file, args=%v", args)
+	if settingsFlag < 0 {
+		t.Fatalf("spawn must pass --settings, args=%v", args)
+	}
+	got := args[settingsFlag+1]
+	if filepath.Dir(got) != cfg.Workdir || !strings.HasPrefix(filepath.Base(got), "settings-agent-") {
+		t.Fatalf("--settings must point at a generated temp file in workdir, got %q", got)
+	}
+	// 生成器的产物契约单独验：0600 + 只带 disableBundledSkills:true
+	f, err := writeTempJSON(cfg.Workdir, "settings-agent-*.json", map[string]any{"disableBundledSkills": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(f)
+	data, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]any
+	if err := json.Unmarshal(data, &s); err != nil || s["disableBundledSkills"] != true {
+		t.Fatalf("settings file should only carry disableBundledSkills:true, got %s", data)
+	}
+	if fi, err := os.Stat(f); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("temp settings file must be 0600, got %v", fi.Mode().Perm())
 	}
 }
 

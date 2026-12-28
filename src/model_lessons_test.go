@@ -80,7 +80,7 @@ func TestConfigModelAndLessonsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("model/lessons_file must parse: %v", err)
 	}
-	if cfg.Agent.Model != "glm-5.3" || cfg.LessonsFile != "lessons.md" {
+	if cfg.Agent.Model != "glm-5.3" || cfg.LessonsFile != filepath.Join(filepath.Dir(p), "lessons.md") {
 		t.Fatalf("fields lost: model=%q lessons=%q", cfg.Agent.Model, cfg.LessonsFile)
 	}
 }
@@ -189,7 +189,7 @@ func TestRulesFileConfigField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rules_file must parse: %v", err)
 	}
-	if cfg.RulesFile != "my/rules.md" {
+	if cfg.RulesFile != filepath.Join(filepath.Dir(p), "my/rules.md") {
 		t.Fatalf("rules_file lost: %q", cfg.RulesFile)
 	}
 

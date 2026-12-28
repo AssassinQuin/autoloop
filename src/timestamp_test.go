@@ -13,9 +13,10 @@ import (
 )
 
 var (
-	reLineStamp   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} `)
-	reStamp       = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$`)
-	reOffsetStamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[+-]\d{2}:\d{2})$`)
+	reLineStamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} `)
+	reStamp     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$`)
+	// 本机时区是 UTC 时，本机偏移写作 Z——两种都收（TZ=UTC 的机器/CI 上不挂）
+	reOffsetStamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$`)
 )
 
 // driver.log 的每一行都过 stampLog——前缀必须是本机时间的 2006-01-02 15:04:05。
@@ -29,7 +30,7 @@ func TestStampLogPrefix(t *testing.T) {
 	}
 }
 
-// journal.jsonl 的 ts 字段：带本机偏移的 RFC3339（不允许再出现 UTC 的 Z 结尾）。
+// journal.jsonl 的 ts 字段：带本机偏移的 RFC3339（本机时区是 UTC 时偏移写作 Z）。
 func TestJournalTsLocalOffset(t *testing.T) {
 	dir := t.TempDir()
 	if err := AppendJournal(dir, JournalEntry{Cell: "c1", Attempt: 1, Kind: "pass"}); err != nil {

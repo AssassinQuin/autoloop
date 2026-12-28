@@ -94,10 +94,19 @@ func LoadQueue(path string) (*Queue, error) {
 	// queue add 的入口校验挡不住手工编辑的盘上文件，装载时同一口径再拦一次。
 	// agent 格 verify 可空是已实现语义（会话正常结束即过），不在此拦。
 	var probs []string
+	seenIDs := map[string]bool{}
 	for _, c := range q.Cells {
 		if c.ID == "" {
 			probs = append(probs, "cell with empty id")
 			continue
+		}
+		if seenIDs[c.ID] {
+			probs = append(probs, fmt.Sprintf("cell %s: duplicate id", c.ID))
+		}
+		seenIDs[c.ID] = true
+		// id 进文件名（GIVEUP-<id>.md、logs/<id>.log）——带路径分隔符会把文件写出 workdir（评审2 R6）
+		if strings.ContainsAny(c.ID, "/\\") || strings.HasPrefix(c.ID, ".") {
+			probs = append(probs, fmt.Sprintf("cell %s: id must be a plain name (no path separators, no leading dot)", c.ID))
 		}
 		switch c.Kind {
 		case "run":
@@ -164,8 +173,8 @@ type JournalEntry struct {
 	Kind         string   `json:"kind"`
 	Exit         *int     `json:"exit,omitempty"`
 	Note         string   `json:"note,omitempty"`
-	ToolsUsed    []string `json:"tools_used,omitempty"`    // 本次会话用过的工具名（去重、保序）；只加字段，旧条目不受影响
-	CostUSD      float64  `json:"cost_usd,omitempty"`      // 会话用量（成本账本）；run 格/旧条目缺席
+	ToolsUsed    []string `json:"tools_used,omitempty"` // 本次会话用过的工具名（去重、保序）；只加字段，旧条目不受影响
+	CostUSD      float64  `json:"cost_usd,omitempty"`   // 会话用量（成本账本）；run 格/旧条目缺席
 	InputTokens  int64    `json:"input_tokens,omitempty"`
 	OutputTokens int64    `json:"output_tokens,omitempty"`
 }

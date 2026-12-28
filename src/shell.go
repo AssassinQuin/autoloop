@@ -57,6 +57,8 @@ func runShellCommon(ctx context.Context, shell, command, dir string, env []strin
 	if stdin != nil {
 		c.Stdin = strings.NewReader(string(stdin))
 	}
+	// 被杀进程组里有孙进程攥着输出管道时，Wait 会一直等——WaitDelay 兜底硬切（评审2 R7）
+	c.WaitDelay = 2 * time.Second
 	var buf strings.Builder
 	c.Stdout = &buf
 	c.Stderr = &buf
@@ -125,6 +127,8 @@ func RunViaShellStreamCtx(ctx context.Context, shell, command, dir string, env [
 	if stdin != nil {
 		c.Stdin = bytes.NewReader(stdin)
 	}
+	// 同上：管道被脱离进程组的孙进程攥住时 WaitDelay 兜底
+	c.WaitDelay = 2 * time.Second
 	// 合并缓冲共用一把锁：stdout 行拆分与 stderr 原样写入分属两个拷贝 goroutine
 	var mu sync.Mutex
 	var buf bytes.Buffer

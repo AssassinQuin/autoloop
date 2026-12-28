@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../src"
 
 mkdir -p ../dist/autoloop/bin ../dist/autoloop/dist-bin
-for target in windows/amd64 darwin/arm64 linux/amd64; do
+for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
   goos=${target%%/*}
   goarch=${target##*/}
   name=autoloop
@@ -22,9 +22,9 @@ done
 host=autoloop
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) hostsrc="darwin-arm64" ;;
-  Darwin-x86_64) hostsrc="darwin-arm64" ;; # 无 x64 darwin 产物时退 arm64（Rosetta 可跑）
+  Darwin-x86_64) hostsrc="darwin-amd64" ;;
   Linux-x86_64) hostsrc="linux-amd64" ;;
-  Linux-aarch64) hostsrc="linux-amd64" ;;
+  Linux-aarch64) hostsrc="linux-arm64" ;;
   *) hostsrc="windows-amd64" ;;
 esac
 cp "../dist/autoloop/dist-bin/$hostsrc/autoloop" ../dist/autoloop/bin/autoloop

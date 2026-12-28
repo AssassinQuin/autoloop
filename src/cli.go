@@ -330,14 +330,6 @@ func renderQueueText(q *Queue) string {
 	return b.String()
 }
 
-func loadCfgWorkdir() string {
-	cfg, err := LoadConfig(cfgPath)
-	if err != nil {
-		return "."
-	}
-	return cfg.Workdir
-}
-
 func shellSafe(cfg Config) string {
 	s, err := ResolveShell(cfg.Shell)
 	if err != nil {
@@ -346,11 +338,18 @@ func shellSafe(cfg Config) string {
 	return s
 }
 
+// quoteIfNeeded 把路径拼进 shell 命令串：不在安全字符集里的（空格、$、引号、元字符）
+// 用单引号包裹并转义单引号——--mcp-config / --settings 的路径必须经此再进命令串（评审2 R8）。
 func quoteIfNeeded(p string) string {
-	if strings.ContainsAny(p, " \t") {
-		return "\"" + p + "\""
+	unsafe := strings.ContainsFunc(p, func(r rune) bool {
+		ok := r == '.' || r == '/' || r == '_' || r == '-' || r == ':' || r == '@' || r == '+' ||
+			r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		return !ok
+	})
+	if !unsafe {
+		return p
 	}
-	return p
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
 func firstNonEmptyLine(s string) string {

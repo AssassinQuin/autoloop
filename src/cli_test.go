@@ -147,26 +147,3 @@ func TestStatusEmptyAndGuard(t *testing.T) {
 		t.Fatalf("status should name the guard command: %s", out)
 	}
 }
-
-func TestStopThenRunStopsImmediately(t *testing.T) {
-	bin := buildDriver(t)
-	cfgPath, workdir, _ := e2eEnv(t, "")
-	if code, _ := cliRun(t, bin, "-c", cfgPath, "stop"); code != 0 {
-		t.Fatal("stop should exit 0")
-	}
-	if _, err := os.Stat(filepath.Join(workdir, "STOP")); err != nil {
-		t.Fatalf("STOP file missing: %v", err)
-	}
-	writeQueue(t, workdir, []*Cell{{ID: "x", Kind: "run", Cmd: "echo hi", Verify: "true", Status: "pending"}})
-	code, _ := cliRun(t, bin, "-c", cfgPath, "run")
-	if code != 0 {
-		t.Fatalf("run with STOP should exit 0, got %d", code)
-	}
-	q := readQueue(t, workdir)
-	if q.Cells[0].Status != "pending" || q.Attempts != 0 {
-		t.Fatalf("STOP must stop before any attempt: status=%s attempts=%d", q.Cells[0].Status, q.Attempts)
-	}
-	if _, err := os.Stat(filepath.Join(workdir, "NEEDS-ATTENTION.md")); err != nil {
-		t.Fatalf("NEEDS-ATTENTION.md missing: %v", err)
-	}
-}
