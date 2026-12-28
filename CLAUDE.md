@@ -20,7 +20,7 @@ cd src && go test -run TestE2EBRedStops -v   # 跑单个测试
 claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清单校验（两处都要过）
 ```
 
-子命令六个：`validate | preflight | queue(list/add/rm) | run | status | stop`；`-c` 指配置，缺省 `./autoloop.json`。
+子命令七个：`init | validate | preflight | queue(list/add/rm) | run | status | stop`；`-c` 指配置，缺省 `./autoloop.json`。`init` 给新项目铺骨架：探测本机 claude/shell/MCP/插件（探测到的 MCP 直接进 agent.mcp_allow），生成 private/autoloop 配置与绑定/代码角色纪律册骨架（单元测试是第一交付物）；已有配置一律不碰，详细 agent 角色配置归各项目。
 
 ## 架构（需要跨文件读才明白的部分）
 

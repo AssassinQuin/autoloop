@@ -1,0 +1,182 @@
+// init 子命令：新项目接入的一条命令。探测本机能力（claude/shell/MCP/插件），
+// 生成 autoloop.json 骨架与知识文件骨架。已有配置一律不碰——改配置是人的事。
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+// bindingTemplatePath 插件自带的绑定模板：bin/autoloop → ../docs/binding-template.md。
+// 函数变量：测试注入临时模板。
+var bindingTemplatePath = func(selfExe string) string {
+	return filepath.Join(filepath.Dir(selfExe), "..", "docs", "binding-template.md")
+}
+
+func cmdInit(args []string) error {
+	cfgAbs, err := filepath.Abs(cfgPath)
+	if err != nil {
+		return err
+	}
+	root := filepath.Dir(cfgAbs)
+	if _, err := os.Stat(cfgAbs); err == nil {
+		return fmt.Errorf("init: %s already exists — init never overwrites; edit it or run validate", cfgAbs)
+	}
+
+	// —— 探测本机能力 ——
+	selfExe, _ := os.Executable()
+	claudeForm := "unresolved"
+	if _, form, err := ResolveClaude(); err == nil {
+		claudeForm = form
+	}
+	shell := "/bin/bash"
+	if runtime.GOOS == "windows" {
+		shell = "cmd"
+	}
+	mcpNames := availableMCPServers()
+	plugins := installedPlugins()
+
+	// —— 生成配置骨架（键序稳定：用结构体不用 map）——
+	cfg := struct {
+		Workdir   string        `json:"workdir"`
+		Binding   string        `json:"binding"`
+		Shell     string        `json:"shell"`
+		MinWindow int           `json:"min_window"`
+		Preflight []string      `json:"preflight"`
+		Agent     agentScaffold `json:"agent"`
+		Agents    struct{}      `json:"agents"`
+	}{}
+	cfg.Workdir = filepath.ToSlash(filepath.Join("private", "autoloop"))
+	cfg.Binding = filepath.ToSlash(filepath.Join("private", "autoloop", "binding.md"))
+	cfg.Shell = shell
+	cfg.MinWindow = 5
+	cfg.Preflight = []string{}
+	cfg.Agent = agentScaffold{
+		Cmd: "claude -p", PermissionMode: "auto", MaxTurns: 200, QuietMinutes: 10,
+		DisallowedTools: []string{"AskUserQuestion"}, MCPAllow: mcpNames,
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(cfgAbs, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+
+	// —— 知识文件骨架 ——
+	workdir := filepath.Join(root, "private", "autoloop")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		return err
+	}
+	bindingPath := filepath.Join(workdir, "binding.md")
+	if err := writeBindingScaffold(bindingPath, selfExe); err != nil {
+		return err
+	}
+	coderRules := filepath.Join(workdir, "rules-coder.md")
+	if err := os.WriteFile(coderRules, []byte(coderRulesScaffold), 0o644); err != nil {
+		return err
+	}
+
+	// —— 报告 ——
+	var b strings.Builder
+	fmt.Fprintf(&b, "init: 骨架就绪\n  配置：%s\n  绑定：%s\n  代码角色纪律册：%s（单元测试是第一交付物）\n", cfgAbs, bindingPath, coderRules)
+	fmt.Fprintf(&b, "  claude：%s 形态；shell：%s\n", claudeForm, shell)
+	fmt.Fprintf(&b, "  可用 MCP（已写进 agent.mcp_allow，机器有什么挂什么）：%s\n", strings.Join(mcpNames, ", "))
+	fmt.Fprintf(&b, "  已装插件（可作子 agent 能力源）：%s\n", strings.Join(plugins, ", "))
+	b.WriteString("下一步（都由项目自己定，init 不预设）：\n")
+	b.WriteString("  1. 填绑定文件的排产路线（全绿定义 + 任务来源 + 后台启动方式）\n")
+	b.WriteString("  2. agent.model 选执行模型；team/agents 按需配规划/代码/文档等角色与各自纪律册\n")
+	b.WriteString("  3. autoloop -c autoloop.json validate  →  按绑定发车\n")
+	fmt.Print(b.String())
+	return nil
+}
+
+type agentScaffold struct {
+	Cmd             string   `json:"cmd"`
+	PermissionMode  string   `json:"permission_mode"`
+	MaxTurns        int      `json:"max_turns"`
+	QuietMinutes    int      `json:"quiet_minutes"`
+	DisallowedTools []string `json:"disallowed_tools"`
+	MCPAllow        []string `json:"mcp_allow"`
+	BundledSkills   bool     `json:"bundled_skills"`
+}
+
+// availableMCPServers 本机可用的 server 名单：user 级 + 全部插件缓存聚合，名字排序。
+func availableMCPServers() []string {
+	seen := map[string]bool{}
+	for n := range readUserMCPServers(userClaudeJSONPath()) {
+		seen[n] = true
+	}
+	for n := range readPluginMCPServers(pluginsCachePath()) {
+		seen[n] = true
+	}
+	names := make([]string, 0, len(seen))
+	for n := range seen {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// installedPlugins 插件缓存里的 <org>/<插件名> 清单，排序。
+func installedPlugins() []string {
+	dirs, _ := filepath.Glob(filepath.Join(pluginsCachePath(), "*", "*"))
+	names := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		names = append(names, filepath.Base(filepath.Dir(d))+"/"+filepath.Base(d))
+	}
+	sort.Strings(names)
+	return names
+}
+
+// writeBindingScaffold 铺绑定文件：插件自带模板优先，缺模板落最小占位。
+func writeBindingScaffold(path, selfExe string) error {
+	if data, err := os.ReadFile(bindingTemplatePath(selfExe)); err == nil && len(data) > 0 {
+		return os.WriteFile(path, data, 0o644)
+	}
+	placeholder := `# 项目绑定文件（init 占位——按 docs/binding-template.md 填全）
+
+## 1. 「全绿」定义
+- （preflight 与这里保持一致）
+
+## 2. 管线命令（每格 × 闸门）
+| 格 id | 干什么 | 闸门核什么 |
+
+## 3. 路径与口径
+- 状态与日志：private/autoloop/
+
+## 4. 排产路线（补格的来源）
+任务从哪来：路线文件/清单的位置与读法。补格会话只从这里取任务，不凭空编。
+
+## 5. 后台启动方式
+- 驱动器二进制用本项目自有副本（private/autoloop/bin/），不引用其他仓库的 dist。
+
+## 6. 权限与工具
+- 无人值守权限模式；至少把提问类工具禁掉。
+`
+	return os.WriteFile(path, []byte(placeholder), 0o644)
+}
+
+// coderRulesScaffold 代码角色纪律册骨架：单元测试是第一交付物（负责人裁决），
+// 其余条目项目按自己的惯例填。
+const coderRulesScaffold = `# 代码角色纪律册（coder · 项目按惯例改写；通用层 rules.md 依然全文生效）
+
+## 单元测试是第一交付物
+
+- 关键路径**先写测试再写实现**：测试定义行为，实现让测试变绿。
+- 每个公开函数：正常路径 + **边界条件**（空/零/极值/并发）+ **错误路径**都要有测试——错误路径没测过，健壮性就没有被证明过。
+- 测试断言**行为与读数**（返回值、状态变化、副作用、错误类型），不绑定实现细节——重构不该弄断测试。
+- 表驱动覆盖同型分支；一个测试一个失败原因，失败读数能直接定位分支。
+- 验证命令里必须含 ` + "`go test`" + `（或项目等价物）跑过的证据，不是「测试写好了」。
+
+## 工程纪律（通用层细则的落点）
+
+- 单一职责：一文件一事、一函数一事。
+- 解耦：依赖抽象不摸内部状态；反向依赖即违规。
+- 设计模式按项目现有惯例，不硬套新书。
+`

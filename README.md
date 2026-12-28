@@ -14,6 +14,8 @@ The driver is a single static Go binary built from `src/`; no Python and no thir
 
 克隆后先构建再安装：`bash scripts/build.sh` 产出 `dist/autoloop/`（三平台产物在 `dist-bin/`，宿主对应二进制在 `bin/`）。Windows 机器无需装 Go，整体拷贝 `dist/autoloop/` 后 `/plugin install`。
 
+新项目接入：在项目根跑 `autoloop init`——探测本机的 claude/shell/MCP/插件，生成 `private/autoloop/` 下的配置与绑定骨架（探测到的 MCP 直接进 `agent.mcp_allow`，机器有什么挂什么），`rules-coder.md` 代码角色纪律册骨架（单元测试是第一交付物）。详细 agent 角色配置由各项目自己填。
+
 ## 配置示例（autoloop.json）
 
 相对路径以配置文件所在目录为基准；`autoloop validate` 一条命令核完配置、shell、agent 命令、workdir、绑定文件。
