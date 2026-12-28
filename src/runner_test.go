@@ -245,7 +245,7 @@ func TestRunEntryCorruptQueue(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "wd"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Review Focus 1：坏 queue 在 Run 入口报错带行号，绝不 panic、绝不静默当空队列
+	// 坏 queue 在 Run 入口报错带行号，绝不 panic、绝不静默当空队列
 	if err := os.WriteFile(filepath.Join(dir, "wd", "queue.json"), []byte("{\"cells\": [{\"id\""), 0o644); err != nil {
 		t.Fatal(err)
 	}

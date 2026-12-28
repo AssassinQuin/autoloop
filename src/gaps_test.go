@@ -1,6 +1,6 @@
 package main
 
-// Review I5 的测试缺口补齐：空 queue.json 与 agent 格验证起不来两条路钉回归。
+// 测试缺口补齐：空 queue.json 与 agent 格验证起不来两条路钉回归。
 import (
 	"os"
 	"path/filepath"
@@ -27,7 +27,7 @@ func TestLoadQueueEmptyFile(t *testing.T) {
 }
 
 // agent 格会话正常结束但验证命令起不来（exit 127）→ 红，重试触顶 → blocked。
-// 验证缺席绝不放行（Review Focus 3）对 agent 格同样成立。
+// 验证缺席绝不放行对 agent 格同样成立。
 func TestE2EAgentVerifyFailsBlocked(t *testing.T) {
 	bin := buildDriver(t)
 	cfgPath, workdir, _ := e2eEnv(t, `, "max_retries": 2`)

@@ -1,4 +1,4 @@
-// 第二份外部评审（2026-12-28，基于 b4059a3）的回归测试：
+// 外部评审回归测试：
 // 重试证据、subtype 判级、残留文件清理、blocked 队首、全格重读合并、
 // id 校验、WaitDelay、路径引号、相对路径基准、rune 截断。
 package main
@@ -46,7 +46,7 @@ func TestAgentMaxTurnsEndsNormally(t *testing.T) {
 	}
 }
 
-// R3: 新一次 run 清掉残留 STOP / 旧面板，格开跑清掉旧 GIVEUP——人修好重跑不再空转。
+// 新一次 run 清掉残留 STOP / 旧面板，格开跑清掉旧 GIVEUP——人修好重跑不再空转。
 func TestRunClearsStaleStopGiveupAndPanel(t *testing.T) {
 	bin := buildDriver(t)
 	cfgPath, workdir, _ := e2eEnv(t, `, "min_window": 2`)
@@ -194,8 +194,8 @@ func TestReloadMergedAddsForeignCellsAsPending(t *testing.T) {
 	}
 }
 
-// TestReloadMergedDeletion：盘上删掉的格以盘为准从内存移除（queue rm 的格曾被内存态复活，
-// 2026-12-28 真实项目循环实测）；在跑格例外——它不在盘上是 save 时机，不是被删。
+// TestReloadMergedDeletion：盘上删掉的格以盘为准从内存移除；在跑格例外——它不在盘上是
+// save 时机，不是被删。
 func TestReloadMergedDeletion(t *testing.T) {
 	r := testRunner(t)
 	r.queue.Cells = []*Cell{

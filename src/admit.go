@@ -1,4 +1,4 @@
-// 机器守护：发车前跑 admit 命令，退出 0 才放行（spec 第 7 节第 3 步）。
+// 机器守护：发车前跑 admit 命令，退出 0 才放行。
 // 不通过按间隔重试并每次打一行读数——无痕的等待与挂死从外部不可区分（PITFALLS 教训）。
 // 命令起不来或单次超 60s 一律按非 0 处理，绝不静默放行。
 package main
@@ -21,7 +21,7 @@ const attemptHardCap = 60 * time.Second
 // 外层 ctx 取消同样以 errAdmitTimeout 返回——调用方把它当「不放行」。
 // logf 收到每次失败后的读数行，形如 admit waiting (12/1800s)。
 // onRound 可变参：等待的每一轮（含 sleep 后的下一轮前）回调一次，供定期报告借道检查
-// （第 16 节）；不传则行为与从前逐字一致。
+// ；不传则行为与从前逐字一致。
 func WaitAdmit(ctx context.Context, cfg AdmitCfg, logf func(string, ...any), onRound ...func()) error {
 	var round func()
 	if len(onRound) > 0 {

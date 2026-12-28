@@ -47,7 +47,7 @@ func TestRunCellVerifyFails(t *testing.T) {
 }
 
 func TestRunCellVerifyMissing(t *testing.T) {
-	// Review Focus 3：verify 起不来 = 未验证 = 不通过（不是基础设施故障）
+	// verify 起不来 = 未验证 = 不通过（不是基础设施故障）
 	cfg := runCfg(t)
 	cell := &Cell{ID: "c3", Kind: "run", Cmd: "exit 0", Verify: "/no/such/verifier-xyz"}
 	pass, tail, _ := RunRunCell(context.Background(), cfg, cell, 1)
@@ -68,7 +68,7 @@ func TestRunCellCmdMissing(t *testing.T) {
 }
 
 func TestRunCellWorkdirIsCellScope(t *testing.T) {
-	// Review C2 重定口径：命令的工作目录是项目根（配置文件所在目录），workdir 只放驱动器状态
+	// 命令的工作目录是项目根（配置文件所在目录），workdir 只放驱动器状态
 	cfg := runCfg(t)
 	cfg.Root = t.TempDir() // 项目根
 	cell := &Cell{ID: "c5", Kind: "run", Cmd: "touch artifact.bin", Verify: "test -f artifact.bin"}

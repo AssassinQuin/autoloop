@@ -1,6 +1,6 @@
 // 状态存储：queue.json（唯一状态源，只有驱动器写）、RUN.lock 互斥、
-// journal.jsonl 流水、logs/ 每次尝试一个日志文件（spec 第 7 节）。
-// 所有文件 UTF-8、LF（spec 第 11 节）。
+// journal.jsonl 流水、logs/ 每次尝试一个日志文件。
+// 所有文件 UTF-8、LF。
 package main
 
 import (
@@ -105,7 +105,7 @@ func LoadQueue(path string) (*Queue, error) {
 			probs = append(probs, fmt.Sprintf("cell %s: duplicate id", c.ID))
 		}
 		seenIDs[c.ID] = true
-		// id 进文件名（GIVEUP-<id>.md、logs/<id>.log）——带路径分隔符会把文件写出 workdir（评审2 R6）
+		// id 进文件名（GIVEUP-<id>.md、logs/<id>.log）——带路径分隔符会把文件写出 workdir
 		if strings.ContainsAny(c.ID, "/\\") || strings.HasPrefix(c.ID, ".") {
 			probs = append(probs, fmt.Sprintf("cell %s: id must be a plain name (no path separators, no leading dot)", c.ID))
 		}
@@ -118,7 +118,7 @@ func LoadQueue(path string) (*Queue, error) {
 				probs = append(probs, fmt.Sprintf("cell %s: run cell needs verify", c.ID))
 			}
 		case "agent", "refill", "retro":
-			// refill 的判据在驱动器（活格过线）；retro 的判据是会话正常结束（第 15 节）——验证命令都可空
+			// refill 的判据在驱动器（活格过线）；retro 的判据是会话正常结束——验证命令都可空
 		default:
 			probs = append(probs, fmt.Sprintf("cell %s: unknown kind %q", c.ID, c.Kind))
 		}
@@ -142,7 +142,7 @@ func (q *Queue) Save(path string) error {
 	return os.Rename(tmp, path)
 }
 
-// AcquireLock 拿 RUN.lock；已有活 pid 则拒绝，死 pid 收编（崩溃恢复，Review Focus 4）。
+// AcquireLock 拿 RUN.lock；已有活 pid 则拒绝，死 pid 收编（崩溃恢复）。
 // 返回释放函数。锁内容 {pid, started}。
 func AcquireLock(workdir string) (func(), error) {
 	if err := os.MkdirAll(workdir, 0o755); err != nil {

@@ -1,7 +1,7 @@
 //go:build windows
 
 // claude 解析（windows）三形态依次：原生 claude.exe 直接用；npm 的 claude.cmd 垫片记
-// "cmd" 形态（调用方经 cmd /c）；最后才认 PATH 上的 claude（spec 第 11 节）。
+// "cmd" 形态（调用方经 cmd /c）；最后才认 PATH 上的 claude。
 // 解析全程跳过 System32 与 WindowsApps 目录下的同名项——WSL 的 bash、商店的假
 // python 都从这里来（PITFALLS 教训的通用化）。
 package main

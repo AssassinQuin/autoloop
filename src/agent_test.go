@@ -1,7 +1,6 @@
 package main
 
-// agent 格的行为测试：混杂输出的 JSON 提取（Review Focus 2）、exit 1 但有结果=正常结束
-// （Review Focus 5）、无输出=基础设施故障、stdin 中文逐字节、命令行旗标在场。
+// agent 格的行为测试：混杂输出的 JSON 提取、exit 1 但有结果=正常结束、无输出=基础设施故障、stdin 中文逐字节、命令行旗标在场。
 import (
 	"context"
 	"os"
@@ -82,7 +81,7 @@ func TestExtractUsage(t *testing.T) {
 }
 
 func TestAgentCellWarnLineThenJSON(t *testing.T) {
-	// Review Focus 2：stdout 首行混入告警行，第二行才是合法 JSON——必须照样解出
+	// stdout 首行混入告警行，第二行才是合法 JSON——必须照样解出
 	cfg, selfExe := fakeEnv(t, "[claude-code:unrecognized_model] {\"model\":\"glm\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":2,\"result\":\"done\"}\n", "0")
 	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {
@@ -91,7 +90,7 @@ func TestAgentCellWarnLineThenJSON(t *testing.T) {
 }
 
 func TestAgentCellExitOneWithResult(t *testing.T) {
-	// Review Focus 5：轮数用满=exit 1+error_max_turns——有结果 JSON 就是正常结束（格子红，不是 infra）
+	// 轮数用满=exit 1+error_max_turns——有结果 JSON 就是正常结束（格子红，不是 infra）
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"num_turns\":2,\"is_error\":false}\n", "1")
 	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {

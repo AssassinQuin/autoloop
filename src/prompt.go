@@ -1,4 +1,4 @@
-// 短会话提示词的三段拼装（spec 第 8 节）：规则全文 + 项目绑定 + 本格任务。
+// 短会话提示词的三段拼装：规则全文 + 项目绑定 + 本格任务。
 // 前两段所有格逐字共用——缓存命中与逐字稳定都靠这一点。
 // lessons（踩坑本）插在 binding 之后、任务段之前：这段逐格可变，故意牺牲它的
 // prompt cache 换新鲜度，rules+binding 前缀仍然稳定。
@@ -19,7 +19,7 @@ func PromptPrefix(rules, binding string) string {
 // lessons 非空时插在 binding 之后、本格任务之前（踩坑回灌段）；空则整段缺席。
 // lastFail 非空时进末段（上次失败的验证尾部与日志尾），空则整段缺席。
 func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFail string, selfExe string, giveupPath string) string {
-	// 复盘格两处不同（第 15 节）：无验证命令（会话正常结束即过）；无放弃通道
+	// 复盘格两处不同：无验证命令（会话正常结束即过）；无放弃通道
 	//（「现状不改」是合法结论，GIVEUP 文件对它不生效）
 	verifyLine := "- 验证命令：" + cell.Verify
 	giveupLine := fmt.Sprintf("\n- 放弃通道：这一格确实做不了时，把原因写进 %s 然后退出——循环会停下等人，不要硬耗。", giveupPath)

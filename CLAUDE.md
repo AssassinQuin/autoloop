@@ -44,7 +44,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 - 文件读写一律 UTF-8、LF；提示词永远走 stdin 不走 argv；注释中文、报错英文。
 - 注释纪律：WHY 不复述 WHAT、禁补丁式叙事与日期戳（变更历史进 commit message）、测试注释三要素（测什么｜输入｜期望）。commit message 中文一句话，不放署名脚注。
 - `workdir/`、`autoloop.json`（根）、`dist/`、`bin/` 不入库。
-- **重建二进制用 `scripts/build.sh`，不要 `go build -o` 直覆 `dist/autoloop/bin/autoloop`**：构建脚本用临时文件 + `mv` 换 inode，因为驱动器可能正从这个路径跑着，原地覆写会被 macOS 签名校验 SIGKILL（2026-12-28 实测）。
+- **重建二进制用 `scripts/build.sh`，不要 `go build -o` 直覆 `dist/autoloop/bin/autoloop`**：构建脚本用临时文件 + `mv` 换 inode，因为驱动器可能正从这个路径跑着，原地覆写会被 macOS 签名校验 SIGKILL。
 - 权限模式白名单 `auto/acceptEdits/dontAsk/bypassPermissions`，缺省 `auto`；`permission_mode` 缺失拒绝启动。
 
 ## 分发（§17）

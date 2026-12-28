@@ -1,4 +1,4 @@
-// 六个子命令的落地（spec 第 7 节命令面）。validate 是目标机验收入口：
+// 六个子命令的落地。validate 是目标机验收入口：
 // 一条命令查完配置、claude、shell、workdir，任何一项坏都逐条列出。
 package main
 
@@ -19,7 +19,7 @@ import (
 // permissionModeWarning 高风险权限模式的提醒（validate 提示，不算失败）。
 func permissionModeWarning(mode string) string {
 	if mode == "bypassPermissions" {
-		return "permission_mode: 警告：bypassPermissions 绕过全部确认，无人值守仅在隔离容器/专用机器上使用（binding-template 第 6 节口径）"
+		return "permission_mode: 警告：bypassPermissions 绕过全部确认，无人值守仅在隔离容器/专用机器上使用"
 	}
 	return ""
 }
@@ -31,7 +31,7 @@ func newFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
-// cmdRun 进主循环（Review I3：SIGINT/SIGTERM 经 NotifyContext 进 ctx——
+// cmdRun 进主循环（SIGINT/SIGTERM 经 NotifyContext 进 ctx——
 // 在跑的格子的整组子进程被杀掉，格子退回 pending，不烧重试）。
 func cmdRun(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -64,7 +64,7 @@ func cmdValidate(args []string) error {
 		}
 	}
 
-	// claude：形态信息 + 真跑探测。探测走 cfg.agent.cmd 本身（Review I4）——
+	// claude：形态信息 + 真跑探测。探测走 cfg.agent.cmd 本身——
 	// 与 run 同一条命令路，validate 过就是 run 能起；另探的 claude 只作形态参考
 	if _, form, err := ResolveClaude(); err != nil {
 		errs = append(errs, "claude resolution: "+err.Error())
@@ -209,7 +209,7 @@ func cmdQueue(args []string) error {
 		}
 		for i, c := range q.Cells {
 			if c.ID == args[1] {
-				// 只放行 pending（第 15 节复盘的删格权限按此收口：done/running/red/blocked 删不掉）
+				// 只放行 pending（复盘删格权限按此收口：done/running/red/blocked 删不掉）
 				if c.Status != "pending" {
 					return fmt.Errorf("queue rm: cell %s is %s, only pending cells can be removed", args[1], c.Status)
 				}
@@ -362,7 +362,7 @@ func shellSafe(cfg Config) string {
 }
 
 // quoteIfNeeded 把路径拼进 shell 命令串：不在安全字符集里的（空格、$、引号、元字符）
-// 用单引号包裹并转义单引号——--mcp-config / --settings 的路径必须经此再进命令串（评审2 R8）。
+// 用单引号包裹并转义单引号——--mcp-config / --settings 的路径必须经此再进命令串。
 func quoteIfNeeded(p string) string {
 	unsafe := strings.ContainsFunc(p, func(r rune) bool {
 		ok := r == '.' || r == '/' || r == '_' || r == '-' || r == ':' || r == '@' || r == '+' ||

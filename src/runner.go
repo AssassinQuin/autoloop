@@ -1,4 +1,4 @@
-// run 主循环（spec 第 7 节）：取格 → 执行 → 验证 → 记账，红了不跳格。
+// run 主循环：取格 → 执行 → 验证 → 记账，红了不跳格。
 // 停止规则全部是配置里的数；任何停机都写 NEEDS-ATTENTION.md，不静默退出。
 package main
 
@@ -127,7 +127,7 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		r.journal(cell, "infra", "unknown outcome kind "+oc.kind, oc.tools, oc.usage)
 		return "infra-2"
 	}
-	// 复盘格的 pass 在 journal 记 retro 类别（第 15 节），判级与 agent 格同源
+	// 复盘格的 pass 在 journal 记 retro 类别，判级与 agent 格同源
 	kind := oc.kind
 	if cell.Kind == "retro" && kind == "pass" {
 		kind = "retro"
@@ -136,7 +136,7 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 	if oc.kind == "pass" || oc.kind == "cell-red" {
 		r.consecutiveInfra = 0
 	}
-	// 费用闸（第 12 节已定项）：本格结论已落盘，累计触顶即停机——超了预算的每一格都在烧钱，先停人再议
+	// 费用闸：本格结论已落盘，累计触顶即停机——超了预算的每一格都在烧钱，先停人再议
 	if r.cfg.MaxCostUSD > 0 && r.queue.CostUSD >= r.cfg.MaxCostUSD {
 		return "cost-cap"
 	}
@@ -232,7 +232,7 @@ func (r *runner) insertRefill(selfExe string) bool {
 	return true
 }
 
-// insertRetro 到点的复盘在队尾插一格（第 15 节）。同时最多一格（retroArmed 保证），
+// insertRetro 到点的复盘在队尾插一格。同时最多一格（retroArmed 保证），
 // 与补格互斥由调用方把关（活格不足先补格，饿死风险优先于优化）。
 // 返回是否插入。
 func (r *runner) insertRetro(selfExe string) bool {
@@ -300,7 +300,7 @@ func (r *runner) journalTail(n int) string {
 }
 
 // needsAttention 任何停机的落盘记录：原因 + 面板 + 最近流水 + 日志路径。
-// 停机同时发 stopped 通知（第 16 节事件点）；通知失败不停机。
+// 停机同时发 stopped 通知；通知失败不停机。
 func (r *runner) needsAttention(reason, detail string) {
 	r.sendNotify(NotifyEvent{Event: "stopped", Reason: reason, Detail: detail,
 		CostUSD: r.queue.CostUSD})
@@ -333,7 +333,7 @@ func (r *runner) renderPanel() string {
 	for _, c := range r.queue.Cells {
 		note := c.Note
 		if r := []rune(note); len(r) > 80 {
-			note = string(r[:80]) + "…" // 按 rune 截断，中文不乱码（评审2 R17）
+			note = string(r[:80]) + "…" // 按 rune 截断，中文不乱码
 		}
 		fmt.Fprintf(&b, "- %s [%s] %s %s（重试 %d）\n", c.ID, c.Kind, c.Status, note, c.Retries)
 	}
@@ -346,7 +346,7 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 	// 本格尝试数自增（queue add 重建格时归零，attempt 从 1 起算——队列全局计数只管预算）
 	cell.Attempts++
 	giveupPath := filepath.Join(r.workdir, "GIVEUP-"+cell.ID+".md")
-	// 残留的放弃文件先清掉再开跑：blocked 格被人复位重跑时，旧 GIVEUP 不该判这一次的生死（评审2 R3）
+	// 残留的放弃文件先清掉再开跑：blocked 格被人复位重跑时，旧 GIVEUP 不该判这一次的生死
 	if err := os.Remove(giveupPath); err == nil && r.logf != nil {
 		r.logf("cell %s: 清除残留 %s", cell.ID, filepath.Base(giveupPath))
 	}
@@ -359,7 +359,7 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 		return outcome{kind: "cell-red", tail: tail, logPath: logPath}
 	case "agent", "refill", "retro":
 		normalEnd, tail, logPath, tools, usage := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf)
-		// 复盘格没有放弃通道：「现状不改」是合法结论（第 15 节），GIVEUP 文件不当生死判据
+		// 复盘格没有放弃通道：「现状不改」是合法结论，GIVEUP 文件不当生死判据
 		if _, err := os.Stat(giveupPath); err == nil && cell.Kind != "retro" {
 			gv, _ := os.ReadFile(giveupPath)
 			return outcome{kind: "giveup", tail: "giveup file present: " + lastLines(string(gv), 3), logPath: logPath, tools: tools, usage: usage}
@@ -401,7 +401,7 @@ func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (bool, string) {
 
 // lastFailNote 上次失败给进提示词的证据：重试格带上次验证尾部。
 func lastFailNote(cell *Cell) string {
-	if cell.Retries > 0 && cell.Note != "" { // 建提示词时本格已标 running——看重试数+验证尾部，不看 Status（评审2 R1）
+	if cell.Retries > 0 && cell.Note != "" { // 建提示词时本格已标 running——看重试数+验证尾部，不看 Status
 		return cell.Note
 	}
 	return ""
@@ -419,7 +419,7 @@ func Run(ctx context.Context, cfgPath string) error {
 	queuePath := filepath.Join(cfg.Workdir, "queue.json")
 	var queue *Queue
 	if _, err := os.Stat(queuePath); err == nil {
-		// 坏文件在此处带行号原样返回（Review Focus 1）
+		// 坏文件在此处带行号原样返回
 		queue, err = LoadQueue(queuePath)
 		if err != nil {
 			return err
@@ -448,7 +448,7 @@ func Run(ctx context.Context, cfgPath string) error {
 	selfExe, _ := os.Executable()
 	r.lastReport = time.Now() // 定期报告的时钟起点（内存态，重启重算）
 
-	// 新一次 run = 重新发车：残留的 STOP 与旧面板清掉，否则上次停机后永远起不来（评审2 R3）
+	// 新一次 run = 重新发车：残留的 STOP 与旧面板清掉，否则上次停机后永远起不来
 	if err := os.Remove(filepath.Join(cfg.Workdir, "STOP")); err == nil {
 		r.logf("清除残留 STOP——本次 run 视为重新发车")
 	}
@@ -468,12 +468,12 @@ func Run(ctx context.Context, cfgPath string) error {
 			return nil
 		}
 		if bid := r.queue.BlockedHead(); bid != "" {
-			// 不跳格（§7.7）跨重启同样成立：队首 blocked 就停，等人处理，不绕过去跑后面的格（评审2 R4）
+			// 不跳格跨重启同样成立：队首 blocked 就停，等人处理，不绕过去跑后面的格
 			r.needsAttention("blocked-head", "队首格 "+bid+" 处于 blocked——处理（改回 pending 或删格）后再发车")
 			return nil
 		}
-		// 机器守护：每轮开头都跑（Review I1——启动时跑一次挡不住格与格之间机器变红）。
-		// 等待的每一轮顺带看定期报告到没到点（第 16 节：「定期」以格与等待轮为界）
+		// 机器守护：每轮开头都跑——启动时跑一次，挡不住格与格之间机器变红。
+		// 等待的每一轮顺带看定期报告到没到点（「定期」以格与等待轮为界）
 		if cfg.Admit != nil {
 			if err := WaitAdmit(ctx, *cfg.Admit, r.logf, func() {
 				if r.reportDue() {
@@ -508,7 +508,7 @@ func Run(ctx context.Context, cfgPath string) error {
 
 		oc := r.executeCell(ctx, cell, selfExe)
 		// 任何格跑完都重读合并——queue add 不只在会话里发生，人随时可以补格；
-		// 不重读则新格被下一次 save 覆盖丢失（Review C1 扩展到全部格子，评审2 R5）
+		// 不重读则新格被下一次 save 覆盖丢失
 		isSession := cell.Kind == "agent" || cell.Kind == "refill"
 		if err := r.reloadMerged(queuePath, cell.ID); err != nil {
 			if isSession {
@@ -528,7 +528,7 @@ func Run(ctx context.Context, cfgPath string) error {
 			}
 		}
 		if ctx.Err() != nil {
-			// 信号停机（Review I3）：先保住会话写盘的新格（上面已合并），
+			// 信号停机：先保住会话写盘的新格（上面已合并），
 			// 再把在跑的格退回 pending——不烧重试、不记红；半截产物由下次启动的 running 复位接手
 			cell.Status = "pending"
 			if err := r.saveQueue(queuePath); err != nil {
@@ -561,7 +561,7 @@ func Run(ctx context.Context, cfgPath string) error {
 				return nil
 			}
 		}
-		// 通知事件点（第 16 节）：retro 优先于通用 cell-done；blocked（max_retries 触顶）
+		// 通知事件点：retro 优先于通用 cell-done；blocked（max_retries 触顶）
 		// 归入 stopped——由上面的 needsAttention 路径发出
 		switch {
 		case cell.Kind == "retro" && cell.Status == "done":
@@ -571,7 +571,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		case cell.Status == "red":
 			r.notifyCell("cell-red", cell, oc)
 		}
-		// 复盘到点在队尾插一格（第 15 节）；补格优先由 insertRetro 把关，饿死风险先于优化
+		// 复盘到点在队尾插一格；补格优先由 insertRetro 把关，饿死风险先于优化
 		if r.insertRetro(selfExe) {
 			if err := r.saveQueue(queuePath); err != nil {
 				r.needsAttention("queue-save", "复盘格入队后保存失败："+err.Error())
@@ -595,9 +595,8 @@ func (r *runner) saveQueue(path string) error {
 
 // reloadMerged 从盘上重读队列并与内存合并：已有 id 以内存状态为准（status/retries 归驱动器），
 // 盘上多出来的 id（会话补的格）追加。Attempts 取两者较大值。
-// 盘上消失的 id（queue rm 等人为删除）以盘为准从内存移除——否则内存态会把已删格复活
-// （2026-12-28 真实项目循环实测：删 blocked 格后重读又被存回来）；在跑格例外：它不在盘上
-// 是 save 时机问题，不是被删。
+// 盘上消失的 id（queue rm 等人为删除）以盘为准从内存移除——否则内存态会把已删格复活；
+// 在跑格例外：它不在盘上是 save 时机问题，不是被删。
 func (r *runner) reloadMerged(path, runningID string) error {
 	disk, err := LoadQueue(path)
 	if err != nil {

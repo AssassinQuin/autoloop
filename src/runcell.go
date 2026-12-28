@@ -1,5 +1,5 @@
 // run 格执行：跑 cell.Cmd 再跑 cell.Verify，两个退出码全 0 才算过。
-// verify 起不来 = 未验证 = 不通过（Review Focus 3）——验证缺席绝不放行。
+// verify 起不来 = 未验证 = 不通过——验证缺席绝不放行。
 package main
 
 import (
@@ -16,7 +16,7 @@ const (
 
 // RunRunCell 跑一个 run 格：返回是否通过、verify 输出尾部（失败时带退出信息）、日志路径。
 // ctx 取消时立即返回不通过（格级取消粒度：阶段之间检查，不中断子进程——超时归 RunViaShell 管）。
-// 命令的 cwd 是项目根 cfg.Root（Review C2），workdir 只放驱动器状态。
+// 命令的 cwd 是项目根 cfg.Root，workdir 只放驱动器状态。
 func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass bool, tail string, logPath string) {
 	shell, err := ResolveShell(cfg.Shell)
 	if err != nil {

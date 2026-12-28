@@ -1,5 +1,5 @@
 // autoloop.json 的加载与校验。
-// 校验逐条累积、一次全列（spec 第 9 节：不带病启动）。
+// 校验逐条累积、一次全列，不带病启动。
 package main
 
 import (
@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 )
 
-// AgentCfg 是每格短会话的调用参数（spec 第 8 节）。
+// AgentCfg 是每格短会话的调用参数。
 type AgentCfg struct {
 	Cmd             string   `json:"cmd"`
 	MaxTurns        int      `json:"max_turns"`
@@ -24,7 +24,7 @@ type AgentCfg struct {
 	QuietMinutes    int      `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
 }
 
-// AdmitCfg 是机器守护命令与等待口径（spec 第 9 节）。
+// AdmitCfg 是机器守护命令与等待口径。
 type AdmitCfg struct {
 	Cmd         string `json:"cmd"`
 	IntervalSec int    `json:"interval_sec"`
@@ -46,11 +46,11 @@ type Config struct {
 	MaxRetries    int
 	LessonsFile   string  // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
 	RulesFile     string  // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
-	RetroEvery    int     // 每完成 N 格插一格复盘（第 15 节）；0=关（缺省）。全部项目级配置，autoloop.json 里的键
+	RetroEvery    int     // 每完成 N 格插一格复盘；0=关（缺省）。全部项目级配置，autoloop.json 里的键
 	MaxRetros     int     // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
-	Notify        string  // 通知命令（第 16 节）；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
+	Notify        string  // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
 	ReportMinutes int     // 定期进度报告墙钟间隔（分钟）；0=关
-	MaxCostUSD    float64 // 费用闸（第 12 节已定项）：队列累计成本触顶（美元）即停机；0=关
+	MaxCostUSD    float64 // 费用闸：队列累计成本触顶（美元）即停机；0=关
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -322,13 +322,13 @@ func LoadConfig(path string) (Config, error) {
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("config has %d problem(s):\n  - %s", len(errs), joinErrors(errs))
 	}
-	// 项目根 = 配置文件所在目录（Review C2）：格子命令、短会话、preflight 都以它为 cwd，
+	// 项目根 = 配置文件所在目录：格子命令、短会话、preflight 都以它为 cwd，
 	// 相对路径（绑定里的管线命令、补格 queue add 的 -c）全部落在这里
 	absCfg, err := filepath.Abs(path)
 	if err == nil {
 		cfg.Root = filepath.Dir(absCfg)
 	}
-	// 相对路径以配置文件所在目录为基准（评审2 R14）——从任何目录调 run/status 都指向同一份状态
+	// 相对路径以配置文件所在目录为基准——从任何目录调 run/status 都指向同一份状态
 	for _, p := range []*string{&cfg.Workdir, &cfg.Binding, &cfg.RulesFile, &cfg.LessonsFile} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(cfg.Root, *p)

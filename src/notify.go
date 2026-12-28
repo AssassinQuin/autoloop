@@ -1,4 +1,4 @@
-// 通知与定期报告（design 第 16 节）：结构化事件以一行 JSON 从 stdin 交给配置的
+// 通知与定期报告：结构化事件以一行 JSON 从 stdin 交给配置的
 // notify 命令，cwd 在项目根。驱动器不挑渠道（osascript、toast、webhook 都是项目配置）。
 // 通知不是闸门：失败或超时不停循环——记 journal（notify-fail）并打一行日志，不静默。
 package main

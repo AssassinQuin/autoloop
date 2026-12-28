@@ -33,7 +33,7 @@ func cliRun(t *testing.T, bin string, args ...string) (int, string) {
 
 func TestValidateBypassWarning(t *testing.T) {
 	// bypassPermissions 不拒（白名单合法），但 validate 必须出提醒——
-	// 无人值守高风险口径在 binding-template 第 6 节：仅隔离容器考虑
+	// 无人值守高风险口径在 binding-template 模板：仅隔离容器考虑
 	bin := buildDriver(t)
 	cfgPath, _, _ := e2eEnv(t, "")
 	data, err := os.ReadFile(cfgPath)

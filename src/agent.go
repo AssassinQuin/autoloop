@@ -1,6 +1,6 @@
 // agent 格执行：起一个全新的 headless 短会话。
 // 提示词永远走 stdin（中文与 GBK 控制台安全，spec 约束）；
-// 结果判定只认输出里能完整解析的 JSON——告警行混杂、exit 1 带结果都不误判（Review Focus 2/5）。
+// 结果判定只认输出里能完整解析的 JSON——告警行混杂、exit 1 带结果都不误判。
 package main
 
 import (
@@ -139,7 +139,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		if err != nil {
 			return false, "mcp config write: " + err.Error(), "", nil, SessionUsage{}
 		}
-		defer os.Remove(mcpFile) // 临时白名单可能含凭证，会话结束即删（评审2 R9）
+		defer os.Remove(mcpFile) // 临时白名单可能含凭证，会话结束即删
 		cmd += " --strict-mcp-config --mcp-config " + quoteIfNeeded(mcpFile)
 	}
 	// bundled_skills=false：驱动器生成最小 settings（0600），项目不再手写 settings 文件
@@ -158,7 +158,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	env := envSlice(cfg.Env)
 	if runtime.GOOS == "windows" {
 		// Git Bash 调原生程序会把 /foo 改写成安装根路径——提示词走 stdin 不经参数，
-		// 但 flag 值与路径一律短格式，再关改写兜底（spec 第 11 节）
+		// 但 flag 值与路径一律短格式，再关改写兜底
 		env = append(env, "MSYS_NO_PATHCONV=1")
 	}
 	timeout, budgetCut := agentTimeout(cfg, cell)

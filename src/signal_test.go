@@ -1,6 +1,6 @@
 package main
 
-// Review I3 的回归测试：SIGTERM 打到驱动器，正在跑的格子整组进程必须被杀掉
+// SIGTERM 打到驱动器，正在跑的格子整组进程必须被杀掉
 // （不留孤儿会话烧 token），格子退回 pending 且不烧重试数。
 import (
 	"fmt"

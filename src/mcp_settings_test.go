@@ -133,7 +133,7 @@ func TestBundledSkillsSettings(t *testing.T) {
 	if !normal {
 		t.Fatal("setup should end normally")
 	}
-	// 评审2 R9：settings 是一次性临时文件，会话结束即删——盘上不残留，旗标必须指到它
+	// settings 是一次性临时文件，会话结束即删——盘上不残留，旗标必须指到它
 	if m, _ := filepath.Glob(filepath.Join(cfg.Workdir, "settings-agent-*.json")); len(m) != 0 {
 		t.Fatalf("temp settings file must be removed after the session, found %v", m)
 	}

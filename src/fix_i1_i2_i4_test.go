@@ -64,7 +64,7 @@ func TestAdmitRunsEveryLoopIteration(t *testing.T) {
 func q(s string) string { return "\"" + s + "\"" }
 
 func TestAgentIsErrorIsInfra(t *testing.T) {
-	// Review I2：结果带 is_error:true（API/登录态故障）= 基础设施故障，不是格子红
+	// 结果带 is_error:true（API/登录态故障）= 基础设施故障，不是格子红
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"is_error\":true,\"result\":\"api overloaded\"}\n", "0")
 	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if normal {
@@ -73,7 +73,7 @@ func TestAgentIsErrorIsInfra(t *testing.T) {
 }
 
 func TestValidateProbesAgentCmd(t *testing.T) {
-	// Review I4：validate 探测的必须与 run 同一条命令路（cfg.agent.cmd），不是另找的 claude
+	// validate 探测的必须与 run 同一条命令路（cfg.agent.cmd），不是另找的 claude
 	bin := buildDriver(t)
 	cfgPath, _, _ := e2eEnv(t, "")
 	code, out := cliRun(t, bin, "-c", cfgPath, "validate")

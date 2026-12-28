@@ -243,7 +243,7 @@ exit 0
 }
 
 func TestE2ECostCapStops(t *testing.T) {
-	// 费用闸端到端（第 12 节已定项）：累计成本 ≥ max_cost_usd 即停机——本格结论照常落盘，
+	// 费用闸端到端：累计成本 ≥ max_cost_usd 即停机——本格结论照常落盘，
 	// 后续格不动，NEEDS-ATTENTION 记 cost-cap。
 	dir := t.TempDir()
 	workdir := filepath.Join(dir, "workdir")
@@ -388,7 +388,7 @@ func TestE2ECInfraTwiceStops(t *testing.T) {
 }
 
 func TestE2ERefillSessionAddsCells(t *testing.T) {
-	// Review C1：补格会话经 queue add 写盘的格子，驱动器重读合并后必须保留
+	// 补格会话经 queue add 写盘的格子，驱动器重读合并后必须保留
 	bin := buildDriver(t)
 	dir := t.TempDir()
 	workdir := filepath.Join(dir, "workdir")
@@ -489,7 +489,7 @@ func runDriverEnv(t *testing.T, bin, cfgPath string, env map[string]string) int 
 }
 
 func TestE2EAgentSessionCwdIsProjectRoot(t *testing.T) {
-	// Review C2：短会话的工作目录是配置文件所在目录（项目根），不是 workdir
+	// 短会话的工作目录是配置文件所在目录（项目根），不是 workdir
 	bin := buildDriver(t)
 	dir := t.TempDir()
 	workdir := filepath.Join(dir, "workdir")

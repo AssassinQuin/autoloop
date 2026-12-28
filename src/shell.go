@@ -1,6 +1,6 @@
 // shell 收敛：所有命令串都经这一个出口执行。
 // 命令串作为单个参数交给 shell（exec.Command(shell, "-c", command)）——
-// 不经 PowerShell 包装、不吃逐参数拼装（spec 第 11 节）。
+// 不经 PowerShell 包装、不吃逐参数拼装。
 package main
 
 import (
@@ -57,7 +57,7 @@ func runShellCommon(ctx context.Context, shell, command, dir string, env []strin
 	if stdin != nil {
 		c.Stdin = strings.NewReader(string(stdin))
 	}
-	// 被杀进程组里有孙进程攥着输出管道时，Wait 会一直等——WaitDelay 兜底硬切（评审2 R7）
+	// 被杀进程组里有孙进程攥着输出管道时，Wait 会一直等——WaitDelay 兜底硬切
 	c.WaitDelay = 2 * time.Second
 	var buf strings.Builder
 	c.Stdout = &buf

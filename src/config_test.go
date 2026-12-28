@@ -33,7 +33,7 @@ func TestLoadConfigValid(t *testing.T) {
 		t.Fatalf("minimal config rejected: %v", err)
 	}
 	dir := filepath.Dir(cfgPath)
-	// 评审2 R14：相对路径以配置文件所在目录为基准——从任何目录调用都指向同一份状态
+	// 相对路径以配置文件所在目录为基准——从任何目录调用都指向同一份状态
 	if cfg.Workdir != filepath.Join(dir, "wd") || cfg.Binding != filepath.Join(dir, "binding.md") || cfg.Shell != "/bin/bash" {
 		t.Fatalf("string fields roundtrip broken: %+v", cfg)
 	}
