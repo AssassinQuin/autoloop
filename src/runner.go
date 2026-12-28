@@ -19,6 +19,7 @@ type runner struct {
 	workdir          string
 	logf             func(string, ...any)
 	consecutiveInfra int
+	lastRefillMiss   bool // 补格落空后不再连插补格——排空队列就是终点
 }
 
 // outcome 是一次尝试的结论。kind: pass / cell-red / infra / giveup。
@@ -68,16 +69,23 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		cell.Note = note
 	case "infra":
 		r.consecutiveInfra++
+		cell.Status = "pending" // 退回队列，重试数不动——机器问题不烧格子额度
 		if r.consecutiveInfra >= 2 {
 			r.journal(cell, "infra", note)
 			return "infra-2"
 		}
-		cell.Status = "pending" // 退回队列，重试数不动——机器问题不烧格子额度
 		cell.Note = note
 	case "giveup":
 		cell.Status = "blocked"
 		r.journal(cell, "giveup", note)
 		return "giveup"
+	case "refill":
+		// 补格落空：done 但 journal 记 refill-miss（不算红，不算 pass）
+		cell.Status = "done"
+		cell.Note = note
+		r.journal(cell, "refill-miss", note)
+		r.consecutiveInfra = 0
+		return ""
 	default:
 		cell.Status = "pending"
 		r.journal(cell, "infra", "unknown outcome kind "+oc.kind)
@@ -129,8 +137,11 @@ func (r *runner) runStopIf(cell *Cell) string {
 	return ""
 }
 
-// needsRefill 活格不足窗口线且没有开着口的补格格。
+// needsRefill 活格不足窗口线、没有开着口的补格格、且上一格补格没有落空。
 func (r *runner) needsRefill() bool {
+	if r.lastRefillMiss {
+		return false
+	}
 	if r.queue.LiveCount() >= r.cfg.MinWindow {
 		return false
 	}
@@ -336,9 +347,11 @@ func Run(ctx context.Context, cfgPath string) error {
 		if cell.Kind == "refill" && oc.kind == "pass" {
 			// refill 的真判据：补完之后活格过线；没过线=补不出来，不算红
 			if r.queue.LiveCount() < r.cfg.MinWindow {
-				oc = outcome{"pass", "refill-miss:无可补格", oc.logPath}
-				r.journal(cell, "refill-miss", "refill session ended, window still short")
+				oc = outcome{"refill", "refill-miss:无可补格", oc.logPath}
+				r.lastRefillMiss = true
 			}
+		} else if cell.Kind != "refill" {
+			r.lastRefillMiss = false // 有真格子可做，补格义务解除
 		}
 		stop := r.applyOutcome(cell, oc)
 		r.saveQueue(queuePath)
