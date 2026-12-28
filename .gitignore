@@ -5,3 +5,4 @@ src/wd/
 workdir/
 src/src
 src/src.exe
+/autoloop.json

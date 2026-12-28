@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "autoloop",
-      "source": "./",
+      "source": "./dist/autoloop",
       "description": "Autonomous task-loop driver (Go binary + thin skill)"
     }
   ]

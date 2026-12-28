@@ -189,8 +189,8 @@ autoloop/
 4. 设计批准执行。旧机制（`.claude/skills/autonomous-mode`、`tools/league/taskpanel.py` 及其测试、机器上的 `.claude/settings.json` hook）在 Windows 验收通过前一律不动，通过后退役，删除前另列清单等确认。
 5. `max_attempts` 缺省 1000（按尝试计、重启续计；项目可在配置里改小）。
 6. 无人值守权限模式白名单固定为 `auto` / `acceptEdits` / `dontAsk` / `bypassPermissions`，本项目缺省用 `auto`；`validate` 对 `bypassPermissions` 出提醒不算失败。（5、6 为负责人 2026-12-28 会话内确认补记）
-7. 循环要有自动目标优化：复盘格机制（第 15 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板）
-8. 要有定期报告与通知：完成通知、进度报告、队列改动与复盘结论报告（第 16 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板）
+7. 循环要有自动目标优化：复盘格机制（第 15 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板；同日负责人指令「定期复盘要实现」，已提前于 Windows 验收实现，见第 15 节）
+8. 要有定期报告与通知：完成通知、进度报告、队列改动与复盘结论报告（第 16 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板；同日随第 15 节一并实现——复盘结论的报告通道就是它）
 9. 发版要有版本号、git 插件通道分发与更新、全平台免编译：单通道 = 插件仓库本身，bin/ 平台产物入库，版本只写 plugin.json（第 17 节）。（负责人 2026-12-28 拍板）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
@@ -224,7 +224,7 @@ autoloop/
 - `scripts/build.sh` 与 marketplace 清单的具体内容。
 - `status` 的排版。
 
-## 15. 复盘格（已定，Windows 验收通过后实现）
+## 15. 复盘格（已实现，2026-12-28——负责人指令「定期复盘要实现」，提前于 Windows 验收）
 
 负责人 2026-12-28 拍板「要有自动目标优化」。三条路比较：A 经验自动沉淀（每格结论自动追加踩坑本，不动队列权限）；B 复盘格（下）；C 目标自重写（复盘可改绑定文件的「全绿」定义——模型改自己的及格线，正中反目标，不做）。选 B；A 是 B 的子集（本节会话输入本来就带 journal 证据，踩坑本照常注入），不单做。
 
@@ -242,7 +242,9 @@ autoloop/
 - 防绕：模型加的格验证命令可能是 `true`——§12 未定项「refill 验证命令白名单」对 retro 一并适用，做就一起做。
 - 等价表达：复盘想「这格不用做了」= 删 pending 格；想「换条路」= 删旧格加新格并改路线文件。blocked 格救不了（删不掉），必须人来。
 
-## 16. 通知与定期报告（已定，Windows 验收通过后实现）
+**实现落点（2026-12-28）**：配置键 `retro_every` / `max_retros`（顶层，0=关/不限，负数拒）。触发节奏按正格（run/agent）的 done 计数，refill/retro 自身不计；计数与「补格优先」的让路都是内存态，重启后节奏重算——已插复盘总数 `retros` 入盘（queue.json），max_retros 闸跨重启有效。复盘格没有放弃通道：GIVEUP 文件对它不生效，「现状不改」合法。`queue rm` 自此只放行 pending 格（子命令侧校验，即本节的收口）——blocked/队首处置改由手工编辑 queue.json（NEEDS-ATTENTION 的指引不变）。
+
+## 16. 通知与定期报告（已实现，2026-12-28，随第 15 节同批）
 
 负责人 2026-12-28 拍板：要有定期报告、完成通知、当前进度、队列改动与复盘结论的报告。这推翻第 3 节非目标里的「通知渠道（停机只落文件和退出码）」——文件与退出码照旧，通知是加在之上的出口。
 
@@ -258,6 +260,8 @@ autoloop/
 
 **失败处理**：通知命令失败或超时不停循环——通知不是闸门；但记 journal（类别 `notify-fail`）并打一行日志，不静默。
 
+**实现落点（2026-12-28）**：配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`cost_usd`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；检查点在每格结束与 admit 等待循环每轮。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
+
 ## 17. 版本、分发与更新（已定，Windows 验收通过后实现）
 
 负责人 2026-12-28 拍板：发版要有版本号、走 git 自动更新、所有平台不用自己编译。官方机制先核实（2026-12-28 实抓，出处见来源）：git 型 marketplace 的更新 = 检查远端后**整仓重新 clone 替换**，已装插件跑的是 cache 副本（版本变则装新副本，旧副本 14 天后清理）；`bin/` 是官方标准布局，插件启用期间挂 Bash 工具的 PATH（排在用户 PATH 之后，遮不住系统命令）；**二进制以普通 git blob 进插件仓库是机制内做法**，Git LFS 是明确反模式（clone 永不拉 LFS 内容，只得到指针文件）；marketplace 没有任何字段能替用户打开 auto-update。
@@ -270,6 +274,10 @@ autoloop/
 - **更新**：目标机一次 `/plugin marketplace add <owner>/autoloop`。默认手动 `claude plugin update autoloop@<marketplace>`；要自动，用户在 `/plugin` → Marketplaces 里打开 auto-update（开启后每个交互会话首条消息后随机 ≤10 分钟刷新一次）。插件侧无法替用户开启，README 写明这两条。
 - **与长跑的关系**：更新替换的是盘上 cache 副本，运行中的驱动器继续跑旧二进制，下次发车生效——**不做运行中自更**（Windows 锁运行中的 exe，自更换是新的失败面）。
 - **已知限制**：claude.ai/组织同步拒收带顶层 bin/ 的插件（官方明文）——本插件只走 Claude Code marketplace 渠道，不受影响；Windows 上插件 bin/ 里 `.exe` 的 PATH 行为文档未写明，由启动脚本规避，验收实测。
+
+**实现落点（2026-12-28，提前落地部分发版机制）**：marketplace source 自此指向 `./dist/autoloop`（build.sh 的干净组装：无 src/workdir/运行时状态，实测缓存 47M→18M）；版本号只写在 plugin.json，`claude plugin marketplace update` + `claude plugin update` 按版本号快照到 `~/.claude/plugins/cache/autoloop-local/autoloop/<版本>/`，重启会话生效。build.sh 的 bin/ 副本用「临时文件 + mv」原子换 inode——macOS 对运行中可执行文件原地覆写会污染签名校验，之后经该路径的新 exec 一律 SIGKILL（当日更新插件实测踩坑）。
+
+**项目隔离（负责人 2026-12-28 定稿「用户级别插件，项目级别任务，所有信息保存在自己项目目录中，不提交 git」）**：①插件装 user 级——技能入口处处可见，发不发车由各项目自己决定；②任务层全项目级：`autoloop.json`、绑定文件、workdir（queue/journal/logs/锁）、驱动器二进制副本（钉在项目内如 `private/autoloop/bin/`）一律放本项目目录，绑定文件禁止引用其他仓库的 dist 路径或裸 `autoloop`——当日已断开 hachat 对本仓库 dist 的两处跨仓库引用；③这些项目内信息不入库：workdir/私目录 gitignore（hachat `private/`、soloStone `/private` 已在），本仓库自己的 `autoloop.json` 亦入 ignore；不提交 git。
 
 ## 来源
 

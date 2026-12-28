@@ -1,6 +1,6 @@
 {
   "name": "autoloop",
   "displayName": "AutoLoop",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Autonomous task-loop driver: an external Go driver runs a queue of cells, one fresh headless Claude session per cell, completion decided only by verify commands."
 }

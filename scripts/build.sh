@@ -27,9 +27,15 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) hostsrc="linux-arm64" ;;
   *) hostsrc="windows-amd64" ;;
 esac
-cp "../dist/autoloop/dist-bin/$hostsrc/autoloop" ../dist/autoloop/bin/autoloop
+# bin/ 的宿主副本用「临时文件 + mv」换 inode：驱动器可能正从这个路径跑着（macOS 对
+# 运行中可执行文件的原地覆写会污染该 inode 的签名校验——之后任何经该路径的新 exec
+# 一律 SIGKILL，2026-12-28 更新插件时实测）。mv 是原子换名，跑着的进程守旧 inode 不受影响。
+tmp_bin=../dist/autoloop/bin/.autoloop.tmp
+cp "../dist/autoloop/dist-bin/$hostsrc/autoloop" "$tmp_bin"
+chmod +x "$tmp_bin"
+mv -f "$tmp_bin" ../dist/autoloop/bin/autoloop
+# autoloop.exe 不会在构建机上被执行，原地覆盖无此风险
 cp "../dist/autoloop/dist-bin/windows-amd64/autoloop.exe" ../dist/autoloop/bin/autoloop.exe
-chmod +x ../dist/autoloop/bin/autoloop
 
 cd ..
 # 以下文件随任务逐步补齐，存在才拷
