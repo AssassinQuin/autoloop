@@ -99,7 +99,7 @@ func cmdInit(args []string) error {
 	if len(stacks) > 0 {
 		fmt.Fprintf(&b, "  项目栈（%s）：%s\n", strings.Join(stacks, "/"), strings.Join(stacks, "/"))
 	}
-	fmt.Fprintf(&b, "  项目子 agent（.claude/agents，格子会话经 Agent 工具用）：%s\n", agentGenSummary(generated, skipped))
+	fmt.Fprintf(&b, "  项目子 agent（.claude/agents 即注册表，格子会话经 Agent 工具派发；增删改文件即注册，能力归项目装配）：%s\n", agentGenSummary(generated, skipped))
 	b.WriteString("下一步（都由项目自己定，init 不预设）：\n")
 	b.WriteString("  1. 填绑定文件的排产路线（全绿定义 + 任务来源 + 后台启动方式）\n")
 	b.WriteString("  2. agent.model 选执行模型；team/agents 按需配规划/代码/文档等角色与各自纪律册\n")
@@ -137,32 +137,40 @@ var stackTestCmd = map[string]string{
 	"java":   "mvn test",
 }
 
+// projectAgentSpec 子 agent 种子的注册条目：这里只定名字、一句职责与最小纪律；
+// 能力（用什么 MCP、skill、tools 白名单）归项目改文件装配——改能力不进 Go。
+type projectAgentSpec struct {
+	role       string // autoloop- 前缀后的角色名
+	desc       string // frontmatter 一句职责
+	discipline string // 核心纪律行；%s = 该栈测试命令
+}
+
+// projectAgentSpecs init 播种的注册表。.claude/agents 目录本身才是注册表：
+// 项目要别的角色/能力，直接增删改这里的 .md 文件，无需动 autoloop。
+var projectAgentSpecs = []projectAgentSpec{
+	{role: "coder", desc: "实现最小可测改动", discipline: "单元测试是第一交付物：先写失败测试，再实现到 %s 通过。"},
+	{role: "reviewer", desc: "审查改动正确性与惯例一致性", discipline: "只报告可验证的问题，给文件与行号；不直接改代码。"},
+}
+
 // projectAgentBody 生成一个项目级子 agent 的正文：frontmatter + 最小纪律。
-// 最小 = 名字、一句职责、测试命令、勿越权；角色细则归项目自己改。
 // name 已带 autoloop- 前缀；描述声明仅供 autoloop 循环派发，普通会话不自动触发。
-func projectAgentBody(name, stack string) string {
+// 不写 tools 白名单：机器上的 MCP 工具与 skill 默认全可用，项目按需自行限定。
+func projectAgentBody(spec projectAgentSpec, stack string) string {
 	testCmd, ok := stackTestCmd[stack]
 	if !ok {
 		testCmd = "按项目惯例跑测试"
 	}
-	role := strings.TrimPrefix(name, "autoloop-")
-	desc := "实现最小可测改动"
-	if role == "reviewer" {
-		desc = "审查改动正确性与惯例一致性"
-	}
+	name := "autoloop-" + spec.role
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "name: %s\n", name)
-	fmt.Fprintf(&b, "description: %s（%s 项目）。仅供 autoloop 循环的格子会话派发，普通会话勿自动调用。\n", desc, stack)
+	fmt.Fprintf(&b, "description: %s（%s 项目）。仅供 autoloop 循环的格子会话派发，普通会话勿自动调用。\n", spec.desc, stack)
 	b.WriteString("---\n\n")
-	fmt.Fprintf(&b, "你是 autoloop 循环为本项目准备的 %s 子 agent，由格子会话派发；普通会话不要主动用。\n\n", role)
+	fmt.Fprintf(&b, "你是 autoloop 循环为本项目准备的 %s 子 agent，由格子会话派发；普通会话不要主动用。\n\n", spec.role)
 	b.WriteString("- 先读任务与相关代码再动手；改动最小化，不顺手重构。\n")
-	if role == "coder" {
-		fmt.Fprintf(&b, "- 单元测试是第一交付物：先写失败测试，再实现到 %s 通过。\n", testCmd)
-	} else {
-		b.WriteString("- 只报告可验证的问题，给文件与行号；不直接改代码。\n")
-	}
+	fmt.Fprintf(&b, "- %s\n", fmt.Sprintf(spec.discipline, testCmd))
 	b.WriteString("- 错误显性上报，严禁吞掉或默认成功。\n")
+	b.WriteString("- 能力装配归项目：本文件未设 tools 白名单，机器上的 MCP 工具与 skill 默认全可用；要限定或换能力，直接改写本文件（加 tools、把 MCP/skill 写进职责）。\n")
 	return b.String()
 }
 
@@ -176,15 +184,16 @@ func writeProjectAgents(agentDir string, stacks []string) (generated, skipped []
 		return nil, nil, err
 	}
 	stack := stacks[0]
-	// autoloop- 前缀：与项目自己的子 agent 划清归属——这两个只为 autoloop
-	// 循环派发而设，普通会话不该误触；细则归项目改写。
-	for _, name := range []string{"autoloop-coder", "autoloop-reviewer"} {
+	// autoloop- 前缀：与项目自己的子 agent 划清归属——这些只为 autoloop
+	// 循环派发而设，普通会话不该误触；细则与能力归项目改文件。
+	for _, spec := range projectAgentSpecs {
+		name := "autoloop-" + spec.role
 		path := filepath.Join(agentDir, name+".md")
 		if _, err := os.Stat(path); err == nil {
 			skipped = append(skipped, name)
 			continue
 		}
-		if err := os.WriteFile(path, []byte(projectAgentBody(name, stack)), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(projectAgentBody(spec, stack)), 0o644); err != nil {
 			return generated, skipped, err
 		}
 		generated = append(generated, name)

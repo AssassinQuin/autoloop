@@ -336,7 +336,7 @@ autoloop/
 1. **探测本机能力**：claude 解析形态、shell、可用的 MCP server（user 级 + 全部插件缓存聚合，同一套解析器）、已装插件清单。
 2. **生成 `autoloop.json` 骨架**：workdir/binding 钉在 `private/autoloop/`（项目隔离定稿口径）；`agent.mcp_allow` 直接写探测到的 server 名单——机器有什么就挂什么；模型留空（选型是项目的事）；`agents: {}` 空注册表——**详细角色配置归各项目，插件不预设**。
 3. **铺知识文件骨架**：workdir 建好；绑定文件从插件自带的模板铺出（缺模板则落最小占位）；`rules-coder.md` 代码角色纪律册骨架——**单元测试是第一交付物**（先测后码、边界与错误路径有测试、测行为不测实现细节）。
-4. **生成项目级子 agent**：扫描项目栈特征文件（go.mod/package.json/pyproject 等）生成最小 `.claude/agents/`（`autoloop-coder`/`autoloop-reviewer`，带该栈测试命令），供格子会话经 Agent 工具派发；`autoloop-` 前缀把归属划清——这两个只为 autoloop 循环而设，普通会话不自动触发（描述里写明），细则归项目改写；已有文件一律跳过不覆盖——项目级配置归项目。
+4. **生成项目级子 agent**：扫描项目栈特征文件（go.mod/package.json/pyproject 等）生成最小 `.claude/agents/`（`autoloop-coder`/`autoloop-reviewer`，带该栈测试命令），供格子会话经 Agent 工具派发。**注册形式**（负责人 2026-12-28 指令「不同项目需要的子 agent 功能可能不一样，应该是注册形式，他们可能使用不同 mcp、skill」）：`.claude/agents` 目录本身即注册表——项目增删改 .md 文件就是注册/注销/改能力，Go 代码里没有角色分支；生成的文件不设 tools 白名单，机器上的 MCP 工具与 skill 默认全可用，要限定或换能力（不同 MCP、skill）由项目直接改写文件。`autoloop-` 前缀把归属划清——这些只为 autoloop 循环而设，普通会话不自动触发（描述里写明）；已有文件一律跳过不覆盖——项目级配置归项目。
 5. **报告与下一步**：探测读数 + 该改哪几处（选模型、填排产路线、按需配 agents/team）→ `validate` → 按 binding 发车。
 
 **单元测试纪律**（负责人同指令「代码生成重点设计单元测试，让代码更健壮」）：进 `rules.md` 工程纪律通用层 + `rules-coder.md` 骨架——代码格的第一交付物是测试：关键路径先写测试再写实现；公开函数的边界条件与错误路径都有测试；测试断言行为与读数，不绑定实现细节；健壮性由「错误路径也测过」证明，不由「没炸过」证明。

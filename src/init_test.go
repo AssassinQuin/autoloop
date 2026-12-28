@@ -65,9 +65,10 @@ func TestInitScaffoldsProject(t *testing.T) {
 	}
 }
 
-// 测什么：init 扫描项目栈后生成项目级 .claude/agents 最小子 agent。
+// 测什么：init 扫描项目栈后以注册形式生成项目级 .claude/agents 最小子 agent。
 // 输入：含 go.mod 的临时项目 + 预置一个 autoloop- 前缀同名旧 agent 文件。
-// 期望：按栈生成 autoloop-coder/autoloop-reviewer（含栈测试命令）；已有文件原样保留。
+// 期望：按栈生成 autoloop-coder/autoloop-reviewer（含栈测试命令）；文件不设
+// tools 白名单并声明能力归项目装配；已有文件原样保留。
 func TestInitGeneratesProjectAgents(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "autoloop.json")
@@ -100,5 +101,11 @@ func TestInitGeneratesProjectAgents(t *testing.T) {
 	}
 	if !strings.Contains(string(newCoder), "go test ./...") {
 		t.Fatalf("go project coder agent must carry stack test command, got:\n%s", newCoder)
+	}
+	if strings.Contains(string(newCoder), "tools:") {
+		t.Fatalf("generated agent must not preset a tools whitelist, got:\n%s", newCoder)
+	}
+	if !strings.Contains(string(newCoder), "MCP") || !strings.Contains(string(newCoder), "skill") {
+		t.Fatalf("generated agent must hand capability wiring to the project, got:\n%s", newCoder)
 	}
 }
