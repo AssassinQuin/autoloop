@@ -1,8 +1,14 @@
 // 短会话提示词的三段拼装（spec 第 8 节）：规则全文 + 项目绑定 + 本格任务。
 // 前两段所有格逐字共用——缓存命中与逐字稳定都靠这一点。
+// lessons（踩坑本）插在 binding 之后、任务段之前：这段逐格可变，故意牺牲它的
+// prompt cache 换新鲜度，rules+binding 前缀仍然稳定。
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"strings"
+)
 
 // PromptPrefix 是提示词的前两段：规则全文 + 绑定全文，逐字稳定。
 func PromptPrefix(rules, binding string) string {
@@ -10,8 +16,9 @@ func PromptPrefix(rules, binding string) string {
 }
 
 // BuildPrompt 组装一次短会话的完整提示词。
+// lessons 非空时插在 binding 之后、本格任务之前（踩坑回灌段）；空则整段缺席。
 // lastFail 非空时进末段（上次失败的验证尾部与日志尾），空则整段缺席。
-func BuildPrompt(rules, binding string, cell *Cell, attempt int, lastFail string, selfExe string, giveupPath string) string {
+func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFail string, selfExe string, giveupPath string) string {
 	task := fmt.Sprintf(`## 本格任务
 
 - 编号：%s
@@ -27,5 +34,29 @@ func BuildPrompt(rules, binding string, cell *Cell, attempt int, lastFail string
 	if lastFail != "" {
 		task += "\n\n## 上次失败\n\n" + lastFail
 	}
-	return PromptPrefix(rules, binding) + "\n\n" + task
+	head := PromptPrefix(rules, binding)
+	if lessons != "" {
+		head += "\n\n## 前格踩坑（每格初始化必读）\n\n" + lessons
+	}
+	return head + "\n\n" + task
+}
+
+// maxLessonsRunes 是踩坑本注入的长度上限（字符）——新坑比旧坑值钱，超限保尾部。
+const maxLessonsRunes = 4096
+
+// loadLessons 每次 spawn 前现读踩坑本：文件缺席、空内容、未配置都返回空
+// （prompt 里整段缺席，与不注入逐字一致）。超限保留尾部，截断处注明。
+func loadLessons(path string) string {
+	if path == "" {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+		return ""
+	}
+	s := string(data)
+	if r := []rune(s); len(r) > maxLessonsRunes {
+		s = "（前段已截断）\n" + string(r[len(r)-maxLessonsRunes:])
+	}
+	return s
 }

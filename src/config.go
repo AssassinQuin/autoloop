@@ -16,6 +16,10 @@ type AgentCfg struct {
 	PermissionMode  string   `json:"permission_mode"`
 	AllowedTools    []string `json:"allowed_tools"`
 	DisallowedTools []string `json:"disallowed_tools"`
+	Model           string   `json:"model"`            // 全局模型；空=不传。cell.Model 可逐格覆盖
+	ExtraArgs       []string `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）
+	MaxWallMinutes  int      `json:"max_wall_minutes"` // 墙钟预算（分钟），0=off；到点杀会话按失败重试
+	QuietMinutes    int      `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
 }
 
 // AdmitCfg 是机器守护命令与等待口径（spec 第 9 节）。
@@ -38,6 +42,7 @@ type Config struct {
 	MinWindow   int
 	MaxAttempts int
 	MaxRetries  int
+	LessonsFile string // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -65,6 +70,7 @@ type rawConfig struct {
 	MinWindow   *int              `json:"min_window"`
 	MaxAttempts *int              `json:"max_attempts"`
 	MaxRetries  *int              `json:"max_retries"`
+	LessonsFile *string           `json:"lessons_file"`
 }
 
 type rawAgent struct {
@@ -73,6 +79,10 @@ type rawAgent struct {
 	PermissionMode  *string  `json:"permission_mode"`
 	AllowedTools    []string `json:"allowed_tools"`
 	DisallowedTools []string `json:"disallowed_tools"`
+	ExtraArgs       []string `json:"extra_args"`
+	MaxWallMinutes  *int     `json:"max_wall_minutes"`
+	QuietMinutes    *int     `json:"quiet_minutes"`
+	Model           *string  `json:"model"`
 }
 
 type rawAdmit struct {
@@ -100,6 +110,7 @@ func LoadConfig(path string) (Config, error) {
 	known := map[string]bool{
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
+		"lessons_file": true,
 	}
 	for k := range keys {
 		if !known[k] {
@@ -151,6 +162,9 @@ func LoadConfig(path string) (Config, error) {
 			cfg.MaxRetries = *raw.MaxRetries
 		}
 	}
+	if raw.LessonsFile != nil {
+		cfg.LessonsFile = *raw.LessonsFile
+	}
 
 	if raw.Agent == nil {
 		errs = append(errs, "agent: required")
@@ -178,6 +192,24 @@ func LoadConfig(path string) (Config, error) {
 		}
 		cfg.Agent.AllowedTools = raw.Agent.AllowedTools
 		cfg.Agent.DisallowedTools = raw.Agent.DisallowedTools
+		cfg.Agent.ExtraArgs = raw.Agent.ExtraArgs
+		if raw.Agent.Model != nil {
+			cfg.Agent.Model = *raw.Agent.Model
+		}
+		if raw.Agent.MaxWallMinutes != nil {
+			if *raw.Agent.MaxWallMinutes < 0 {
+				errs = append(errs, fmt.Sprintf("agent.max_wall_minutes: must be >= 0, got %d", *raw.Agent.MaxWallMinutes))
+			} else {
+				cfg.Agent.MaxWallMinutes = *raw.Agent.MaxWallMinutes
+			}
+		}
+		if raw.Agent.QuietMinutes != nil {
+			if *raw.Agent.QuietMinutes < 0 {
+				errs = append(errs, fmt.Sprintf("agent.quiet_minutes: must be >= 0, got %d", *raw.Agent.QuietMinutes))
+			} else {
+				cfg.Agent.QuietMinutes = *raw.Agent.QuietMinutes
+			}
+		}
 	}
 
 	if raw.Admit != nil {

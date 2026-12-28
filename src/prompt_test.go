@@ -13,7 +13,7 @@ var (
 
 func TestBuildPromptThreeSections(t *testing.T) {
 	cell := &Cell{ID: "c9", Kind: "agent", Title: "采样", Brief: "去采样", Verify: "bash check.sh"}
-	p := BuildPrompt(testRules, testBinding, cell, 2, "上次 verify exit=7", "/abs/autoloop", "/w/GIVEUP-c9.md")
+	p := BuildPrompt(testRules, testBinding, "", cell, 2, "上次 verify exit=7", "/abs/autoloop", "/w/GIVEUP-c9.md")
 	parts := strings.SplitN(p, "\n\n", 3)
 	if len(parts) != 3 {
 		t.Fatalf("want 3 sections joined by blank line, got %d", len(parts))
@@ -42,7 +42,7 @@ func TestPromptPrefixStable(t *testing.T) {
 
 func TestBuildPromptNoLastFail(t *testing.T) {
 	cell := &Cell{ID: "c1", Kind: "agent", Title: "t", Brief: "b"}
-	p := BuildPrompt(testRules, testBinding, cell, 1, "", "/abs/autoloop", "/w/GIVEUP-c1.md")
+	p := BuildPrompt(testRules, testBinding, "", cell, 1, "", "/abs/autoloop", "/w/GIVEUP-c1.md")
 	if strings.Contains(p, "上次失败") {
 		t.Fatalf("no lastFail: prompt must not mention 上次失败:\n%s", p)
 	}

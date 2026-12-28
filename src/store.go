@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// logTimeLayout 是行式日志的本机时间戳格式（用户要求：所有日志打本机时间，不打 UTC）。
+const logTimeLayout = "2006-01-02 15:04:05"
+
 // Cell 是队列里的一格任务。
 // Kind: run（跑 cmd）/ agent（起一个全新短会话）/ refill（补格，驱动器内置验证）。
 // Status: pending/running/done/red/blocked——只有驱动器写。
@@ -21,14 +24,16 @@ type Cell struct {
 	ID         string   `json:"id"`
 	Kind       string   `json:"kind"`
 	Title      string   `json:"title"`
-	Cmd        string   `json:"cmd"`         // run 类：要执行的命令
-	Brief      string   `json:"brief"`       // agent/refill 类：喂给短会话的任务说明
-	Verify     string   `json:"verify"`      // 验证命令；refill 格留空（驱动器内置判定）
-	TimeoutSec int      `json:"timeout_sec"` // 0 取类缺省（run 3600 / agent 7200）
-	StopIf     string   `json:"stop_if"`     // 格子做完后跑；退出 0 整条循环停止
+	Cmd        string   `json:"cmd"`             // run 类：要执行的命令
+	Brief      string   `json:"brief"`           // agent/refill 类：喂给短会话的任务说明
+	Verify     string   `json:"verify"`          // 验证命令；refill 格留空（驱动器内置判定）
+	TimeoutSec int      `json:"timeout_sec"`     // 0 取类缺省（run 3600 / agent 7200）
+	StopIf     string   `json:"stop_if"`         // 格子做完后跑；退出 0 整条循环停止
+	Model      string   `json:"model,omitempty"` // 模型逐格覆盖；空=用 agent.model，都空=不传
 	Status     string   `json:"status"`
 	Retries    int      `json:"retries"`
-	Note       string   `json:"note"` // 最近一次验证输出的尾部
+	Attempts   int      `json:"attempts,omitempty"` // 本格执行到的尝试数；queue add 重建格时归零重算
+	Note       string   `json:"note"`               // 最近一次验证输出的尾部
 	History    []string `json:"history"`
 }
 
@@ -113,7 +118,7 @@ func AcquireLock(workdir string) (func(), error) {
 		}
 		// 读不到/解析不了/pid 已死：一律收编——锁挡人，不挡恢复
 	}
-	body, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "started": time.Now().UTC().Format(time.RFC3339)})
+	body, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "started": time.Now().Format(time.RFC3339)})
 	if err := os.WriteFile(path, body, 0o644); err != nil {
 		return nil, err
 	}
@@ -123,12 +128,13 @@ func AcquireLock(workdir string) (func(), error) {
 // JournalEntry 是 journal.jsonl 的一行。
 // Kind: pass / cell-red / infra / giveup / refill-miss。
 type JournalEntry struct {
-	Ts      string `json:"ts"`
-	Cell    string `json:"cell"`
-	Attempt int    `json:"attempt"`
-	Kind    string `json:"kind"`
-	Exit    *int   `json:"exit,omitempty"`
-	Note    string `json:"note,omitempty"`
+	Ts        string   `json:"ts"`
+	Cell      string   `json:"cell"`
+	Attempt   int      `json:"attempt"`
+	Kind      string   `json:"kind"`
+	Exit      *int     `json:"exit,omitempty"`
+	Note      string   `json:"note,omitempty"`
+	ToolsUsed []string `json:"tools_used,omitempty"` // 本次会话用过的工具名（去重、保序）；只加字段，旧条目不受影响
 }
 
 // AppendJournal 追加一行流水；没有就建文件。
@@ -137,7 +143,7 @@ func AppendJournal(workdir string, e JournalEntry) error {
 		return err
 	}
 	if e.Ts == "" {
-		e.Ts = time.Now().UTC().Format(time.RFC3339)
+		e.Ts = time.Now().Format(time.RFC3339)
 	}
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -152,14 +158,15 @@ func AppendJournal(workdir string, e JournalEntry) error {
 	return err
 }
 
-// WriteLog 落一次尝试的日志：logs/<UTC戳>-<cellID>-a<n>.log。
-// 首行 header（当时的命令），尾行 # exit=… duration=…s。返回文件路径。
+// WriteLog 落一次尝试的日志：logs/<本机戳>-<cellID>-a<n>.log。
+// 首行 header（当时的命令），第二行 # started=<本机时间>，尾行 # exit=… duration=…s finished=<本机时间>。
+// 子进程的输出行原样保留（那是外部程序的输出，不是 autoloop 的日志行）。返回文件路径。
 func WriteLog(workdir, cellID string, attempt int, header string, out []byte, exitCode *int, dur time.Duration) (string, error) {
 	logDir := filepath.Join(workdir, "logs")
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s-%s-a%d.log", time.Now().UTC().Format("20060102-150405"), cellID, attempt)
+	name := fmt.Sprintf("%s-%s-a%d.log", time.Now().Format("20060102-150405"), cellID, attempt)
 	path := filepath.Join(logDir, name)
 	tail := "# exit="
 	if exitCode == nil {
@@ -168,8 +175,11 @@ func WriteLog(workdir, cellID string, attempt int, header string, out []byte, ex
 		tail += fmt.Sprintf("%d", *exitCode)
 	}
 	tail += fmt.Sprintf(" duration=%ds", int(dur.Seconds()))
+	tail += " finished=" + time.Now().Format(logTimeLayout)
 	var b []byte
 	b = append(b, header...)
+	b = append(b, '\n')
+	b = append(b, "# started="+time.Now().Format(logTimeLayout)...)
 	b = append(b, '\n')
 	b = append(b, out...)
 	b = append(b, tail...)

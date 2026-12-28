@@ -28,6 +28,12 @@ type outcome struct {
 	kind    string
 	tail    string
 	logPath string
+	tools   []string // agent 会话用过的工具名（审计用，其他 kind 为 nil）
+}
+
+// stampLog 给驱动器日志行加本机时间前缀（driver.log 的每一行都出自 logf → 这里）。
+func stampLog(f string, a ...any) string {
+	return time.Now().Format(logTimeLayout) + " " + fmt.Sprintf(f, a...)
 }
 
 // Next 取下一个可做的格：第一个 pending 或 red（red 在队首挡住后面的格——不跳格）。
@@ -63,7 +69,7 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		cell.Retries++
 		if cell.Retries > r.cfg.MaxRetries {
 			cell.Status = "blocked"
-			r.journal(cell, "cell-red", note)
+			r.journal(cell, "cell-red", note, oc.tools)
 			return "max_retries"
 		}
 		cell.Status = "red"
@@ -72,35 +78,35 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		r.consecutiveInfra++
 		cell.Status = "pending" // 退回队列，重试数不动——机器问题不烧格子额度
 		if r.consecutiveInfra >= 2 {
-			r.journal(cell, "infra", note)
+			r.journal(cell, "infra", note, oc.tools)
 			return "infra-2"
 		}
 		cell.Note = note
 	case "giveup":
 		cell.Status = "blocked"
-		r.journal(cell, "giveup", note)
+		r.journal(cell, "giveup", note, oc.tools)
 		return "giveup"
 	case "refill":
 		// 补格落空：done 但 journal 记 refill-miss（不算红，不算 pass）
 		cell.Status = "done"
 		cell.Note = note
-		r.journal(cell, "refill-miss", note)
+		r.journal(cell, "refill-miss", note, oc.tools)
 		r.consecutiveInfra = 0
 		return ""
 	default:
 		cell.Status = "pending"
-		r.journal(cell, "infra", "unknown outcome kind "+oc.kind)
+		r.journal(cell, "infra", "unknown outcome kind "+oc.kind, oc.tools)
 		return "infra-2"
 	}
-	r.journal(cell, oc.kind, note)
+	r.journal(cell, oc.kind, note, oc.tools)
 	if oc.kind == "pass" || oc.kind == "cell-red" {
 		r.consecutiveInfra = 0
 	}
 	return ""
 }
 
-func (r *runner) journal(cell *Cell, kind, note string) {
-	e := JournalEntry{Cell: cell.ID, Attempt: r.queue.Attempts, Kind: kind, Note: note}
+func (r *runner) journal(cell *Cell, kind, note string, tools []string) {
+	e := JournalEntry{Cell: cell.ID, Attempt: cell.Attempts, Kind: kind, Note: note, ToolsUsed: tools}
 	if err := AppendJournal(r.workdir, e); err != nil && r.logf != nil {
 		r.logf("journal write failed: %v", err)
 	}
@@ -224,34 +230,36 @@ func (r *runner) renderPanel() string {
 // executeCell 跑一格，返回结论。giveup 文件在场即放弃（模型唯一的停下通道，
 // 只能让循环更早停——它改变不了任何通过判定）。
 func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) outcome {
+	// 本格尝试数自增（queue add 重建格时归零，attempt 从 1 起算——队列全局计数只管预算）
+	cell.Attempts++
 	giveupPath := filepath.Join(r.workdir, "GIVEUP-"+cell.ID+".md")
 	switch cell.Kind {
 	case "run":
-		pass, tail, logPath := RunRunCell(ctx, r.cfg, cell, r.queue.Attempts)
+		pass, tail, logPath := RunRunCell(ctx, r.cfg, cell, cell.Attempts)
 		if pass {
-			return outcome{"pass", tail, logPath}
+			return outcome{"pass", tail, logPath, nil}
 		}
-		return outcome{"cell-red", tail, logPath}
+		return outcome{"cell-red", tail, logPath, nil}
 	case "agent", "refill":
-		normalEnd, tail, logPath := RunAgentCell(ctx, r.cfg, cell, r.queue.Attempts, lastFailNote(cell), selfExe)
+		normalEnd, tail, logPath, tools := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf)
 		if _, err := os.Stat(giveupPath); err == nil {
 			gv, _ := os.ReadFile(giveupPath)
-			return outcome{"giveup", "giveup file present: " + lastLines(string(gv), 3), logPath}
+			return outcome{"giveup", "giveup file present: " + lastLines(string(gv), 3), logPath, tools}
 		}
 		if !normalEnd {
-			return outcome{"infra", tail, logPath}
+			return outcome{"infra", tail, logPath, tools}
 		}
 		if cell.Verify == "" {
 			// refill 与未写验证的 agent 格：会话正常结束即视为过（refill 的真判据在下面）
-			return outcome{"pass", tail, logPath}
+			return outcome{"pass", tail, logPath, tools}
 		}
 		vpass, vtail := r.verifyOnly(ctx, cell)
 		if vpass {
-			return outcome{"pass", vtail, logPath}
+			return outcome{"pass", vtail, logPath, tools}
 		}
-		return outcome{"cell-red", vtail, logPath}
+		return outcome{"cell-red", vtail, logPath, tools}
 	default:
-		return outcome{"infra", "unknown cell kind " + cell.Kind, ""}
+		return outcome{"infra", "unknown cell kind " + cell.Kind, "", nil}
 	}
 }
 
@@ -308,7 +316,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		}
 	}
 	r := &runner{cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
-		fmt.Printf(f+"\n", a...)
+		fmt.Println(stampLog(f, a...))
 	}}
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		r.cfgAbsPath = abs
@@ -353,7 +361,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		cell.Status = "running"
 		r.queue.Attempts++
 		r.saveQueue(queuePath)
-		r.logf("cell %s attempt %d: %s", cell.ID, r.queue.Attempts, cell.Title)
+		r.logf("cell %s attempt %d: %s", cell.ID, cell.Attempts, cell.Title)
 
 		oc := r.executeCell(ctx, cell, selfExe)
 		if cell.Kind == "agent" || cell.Kind == "refill" {
@@ -380,7 +388,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		if cell.Kind == "refill" && oc.kind == "pass" {
 			// refill 的真判据：补完之后活格过线；没过线=补不出来，不算红
 			if r.queue.LiveCount() < r.cfg.MinWindow {
-				oc = outcome{"refill", "refill-miss:无可补格", oc.logPath}
+				oc = outcome{"refill", "refill-miss:无可补格", oc.logPath, oc.tools}
 				r.lastRefillMiss = true
 			}
 		} else if cell.Kind != "refill" {

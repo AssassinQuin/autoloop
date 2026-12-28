@@ -4,11 +4,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -108,6 +110,122 @@ func RunViaShellStdinCtx(ctx context.Context, shell, command, dir string, env []
 	// 借道环境变量把字节交给内层：临时包装脚本会破坏「单出口」原则，
 	// 所以在 exec 层直连——复制 RunViaShell 的主体，多一行 Stdin 管线
 	return runShellCommon(ctx, shell, command, dir, env, stdin, timeout)
+}
+
+// RunViaShellStreamCtx 是带行回调的同款执行：stdout 每到一行就调 onLine（实时，
+// 供驱动器把格内活动流式写 live log），超时/取消/整组杀与合并输出的语义同 runShellCommon。
+// stderr 不进回调（只进合并输出）。onLine 在 exec 的 stdout 拷贝 goroutine 里单线程调用。
+func RunViaShellStreamCtx(ctx context.Context, shell, command, dir string, env []string, stdin []byte, timeout time.Duration, onLine func(string)) ([]byte, int, bool, error) {
+	c := exec.Command(shell, "-c", command)
+	c.Dir = dir
+	if len(env) > 0 {
+		c.Env = append(os.Environ(), env...)
+	}
+	setProcGroup(c)
+	if stdin != nil {
+		c.Stdin = bytes.NewReader(stdin)
+	}
+	// 合并缓冲共用一把锁：stdout 行拆分与 stderr 原样写入分属两个拷贝 goroutine
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	lw := &lineWriter{mu: &mu, buf: &buf, onLine: onLine}
+	c.Stdout = lw
+	c.Stderr = &muWriter{mu: &mu, buf: &buf}
+
+	if err := c.Start(); err != nil {
+		return nil, 127, false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	timedOut := false
+	var waitErr error
+	select {
+	case <-timer.C:
+		timedOut = true
+		killProcGroup(c.Process)
+		waitErr = <-done
+	case <-ctx.Done():
+		// 驱动器收到信号：先整组杀子进程，不留孤儿会话烧 token
+		timedOut = true
+		killProcGroup(c.Process)
+		waitErr = <-done
+	case waitErr = <-done:
+	}
+	// 尾行（无换行结尾的残余）也交回调，一行都不丢
+	if last := lw.flush(); last != "" && onLine != nil {
+		onLine(last)
+	}
+	mu.Lock()
+	out := []byte(buf.String())
+	mu.Unlock()
+	if timedOut {
+		code := 124
+		if ee, ok := waitErr.(*exec.ExitError); ok && ee.ExitCode() != 0 {
+			code = ee.ExitCode()
+		}
+		return out, code, true, nil
+	}
+	if waitErr == nil {
+		return out, 0, false, nil
+	}
+	if ee, ok := waitErr.(*exec.ExitError); ok {
+		return out, ee.ExitCode(), false, nil
+	}
+	return out, 127, false, waitErr
+}
+
+// lineWriter 按行拆 stdout：全文进合并缓冲，完整行实时交 onLine，
+// 无换行的残余留在 pending，收尾由 flush 交出。
+type lineWriter struct {
+	mu      *sync.Mutex
+	buf     *bytes.Buffer
+	onLine  func(string)
+	pending []byte
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.buf.Write(p)
+	w.pending = append(w.pending, p...)
+	var lines []string
+	for {
+		i := bytes.IndexByte(w.pending, '\n')
+		if i < 0 {
+			break
+		}
+		lines = append(lines, string(w.pending[:i]))
+		w.pending = w.pending[i+1:]
+	}
+	w.mu.Unlock()
+	for _, ln := range lines {
+		if w.onLine != nil {
+			w.onLine(ln)
+		}
+	}
+	return len(p), nil
+}
+
+// flush 交出无换行结尾的残余行；EOF 后缓冲里不该再留东西。
+func (w *lineWriter) flush() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	last := string(w.pending)
+	w.pending = nil
+	return last
+}
+
+// muWriter 是带锁的丢弃式写入目标（stderr 进合并缓冲）。
+type muWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *muWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
 }
 
 // envSlice 把配置的 env 映射转成 KEY=VAL 追加片。

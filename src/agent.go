@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,27 +38,52 @@ func ExtractResultJSON(out []byte) (map[string]any, bool) {
 	return nil, false
 }
 
+// ExtractResultEvent 从 stream-json 输出里取最后一个 type=result 事件（完成判定只认它——
+// stream-json 首行是 init 事件，旧的首个 JSON 扫描会把 init 当结果）。没有显式 result
+// 事件时退回旧的混杂全量扫描（告警行混杂、单对象输出的历史形态兼容）。
+func ExtractResultEvent(out []byte) (map[string]any, bool) {
+	lines := strings.Split(string(out), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		ln := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(ln, "{") {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(ln), &m); err != nil || m == nil {
+			continue
+		}
+		if t, _ := m["type"].(string); t == "result" {
+			return m, true
+		}
+	}
+	return ExtractResultJSON(out)
+}
+
 // RunAgentCell 跑一个 agent 格：normalEnd=会话正常结束（有无 result JSON），
 // 出错细节进 tail，日志落盘。轮数用满（exit 1+结果）也是 normalEnd——那是格子红。
-func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string) (normalEnd bool, tail string, logPath string) {
+// tools 是本次会话用过的工具名（去重、保序）供审计；logf 可为 nil（驱动器日志出口）。
+func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any)) (normalEnd bool, tail string, logPath string, tools []string) {
 	shell, err := ResolveShell(cfg.Shell)
 	if err != nil {
-		return false, "shell resolve: " + err.Error(), ""
+		return false, "shell resolve: " + err.Error(), "", nil
 	}
 	rules, err := readRulesFile(selfExe)
 	if err != nil {
-		return false, "rules file: " + err.Error(), ""
+		return false, "rules file: " + err.Error(), "", nil
 	}
 	binding, err := os.ReadFile(cfg.Binding)
 	if err != nil {
-		return false, "binding file: " + err.Error(), ""
+		return false, "binding file: " + err.Error(), "", nil
 	}
 	giveupPath := filepath.Join(cfg.Workdir, "GIVEUP-"+cell.ID+".md")
-	prompt := BuildPrompt(string(rules), string(binding), cell, attempt, lastFail, selfExe, giveupPath)
+	// 踩坑本每次 spawn 现读——格子运行中改了坑本，下一个格子初始化就生效
+	prompt := BuildPrompt(string(rules), string(binding), loadLessons(cfg.LessonsFile), cell, attempt, lastFail, selfExe, giveupPath)
 
+	// stream-json + verbose：边跑边吐 JSONL 事件，驱动器实时写 live log——
+	// 旧的 --output-format json 攒到最后才出结果，tail 的人全程看不到格内推进
 	cmd := cfg.Agent.Cmd +
 		" --max-turns " + strconv.Itoa(cfg.Agent.MaxTurns) +
-		" --output-format json" +
+		" --output-format stream-json --verbose" +
 		" --permission-mode " + cfg.Agent.PermissionMode
 	if len(cfg.Agent.AllowedTools) > 0 {
 		cmd += " --allowedTools " + strings.Join(cfg.Agent.AllowedTools, ",")
@@ -65,27 +91,95 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if len(cfg.Agent.DisallowedTools) > 0 {
 		cmd += " --disallowedTools " + strings.Join(cfg.Agent.DisallowedTools, ",")
 	}
+	// 模型选型：cell.Model 逐格覆盖 agent.model；都空则不传（行为与从前一致）。
+	// 模型名不硬编码——选什么模型是配置的事
+	if model := cell.Model; model == "" {
+		model = cfg.Agent.Model
+		if model != "" {
+			cmd += " --model " + model
+		}
+	} else {
+		cmd += " --model " + model
+	}
+	// extra_args 逐字追加在最末（负责人自己拼旗标，驱动器不解释不改写）
+	for _, a := range cfg.Agent.ExtraArgs {
+		cmd += " " + a
+	}
 	env := envSlice(cfg.Env)
 	if runtime.GOOS == "windows" {
 		// Git Bash 调原生程序会把 /foo 改写成安装根路径——提示词走 stdin 不经参数，
 		// 但 flag 值与路径一律短格式，再关改写兜底（spec 第 11 节）
 		env = append(env, "MSYS_NO_PATHCONV=1")
 	}
-	timeout := defaultAgentTimeout
-	if cell.TimeoutSec > 0 {
-		timeout = time.Duration(cell.TimeoutSec) * time.Second
-	}
+	timeout, budgetCut := agentTimeout(cfg, cell)
 	if err := ctx.Err(); err != nil {
-		return false, "cancelled before agent", ""
+		return false, "cancelled before agent", "", nil
 	}
 	started := time.Now()
 	root := cfg.Root
 	if root == "" {
 		root = "."
 	}
-	out, code, timedOut, _ := RunViaShellStdinCtx(ctx, shell, cmd, root, env, []byte(prompt), timeout)
+	// 静默看门狗与工具审计的状态：onLine 只在 stdout 拷贝 goroutine（及收尾的
+	// flush 一次性回调）里跑，tools 顺序天然保序；watchdog 经 atomic 读时间戳
+	seenTools := map[string]bool{}
+	var lastToolNano, lastWarnNano atomic.Int64
+	lastToolNano.Store(time.Now().UnixNano())
+	stopQ := make(chan struct{})
+	defer close(stopQ)
+	if cfg.Agent.QuietMinutes > 0 {
+		q := time.Duration(cfg.Agent.QuietMinutes) * time.Minute
+		go func() {
+			tick := time.NewTicker(time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-stopQ:
+					return
+				case <-tick.C:
+					now := time.Now()
+					if !shouldWarnQuiet(time.Unix(0, lastToolNano.Load()), time.Unix(0, lastWarnNano.Load()), now, q) {
+						continue
+					}
+					lastWarnNano.Store(now.UnixNano())
+					msg := fmt.Sprintf("quiet %s: no tool_use since %s", q, time.Unix(0, lastToolNano.Load()).Format(logTimeLayout))
+					if logf != nil {
+						logf("cell %s: %s", cell.ID, msg)
+					}
+					if err := AppendJournal(cfg.Workdir, JournalEntry{Cell: cell.ID, Attempt: attempt, Kind: "quiet-warn", Note: msg}); err != nil && logf != nil {
+						logf("quiet warn journal write failed: %v", err)
+					}
+				}
+			}
+		}()
+	}
+	// live log：stream 事件每行带本机时间戳实时落 workdir/logs/<cellID>.log，
+	// 负责人 tail 它就能看到格内推进。打开失败不拦格——尝试日志（WriteLog）收尾仍记全量输出
+	liveDir := filepath.Join(cfg.Workdir, "logs")
+	_ = os.MkdirAll(liveDir, 0o755)
+	livePath := filepath.Join(liveDir, cell.ID+".log")
+	live, liveErr := os.OpenFile(livePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if liveErr == nil {
+		defer live.Close()
+		fmt.Fprintf(live, "=== attempt %d %s ===\n", attempt, time.Now().Format(logTimeLayout))
+	}
+	out, code, timedOut, _ := RunViaShellStreamCtx(ctx, shell, cmd, root, env, []byte(prompt), timeout, func(ln string) {
+		if m, ok := decodeEvent(ln); ok {
+			// 节流：thinking_tokens 每 token 一行的增量不进 live log（其余事件照写）
+			if m["type"] == "system" && m["subtype"] == "thinking_tokens" {
+				return
+			}
+			if names := extractToolNames(m); len(names) > 0 {
+				tools = appendToolsDedup(tools, seenTools, names)
+				lastToolNano.Store(time.Now().UnixNano())
+			}
+		}
+		if liveErr == nil {
+			fmt.Fprintln(live, time.Now().Format(logTimeLayout)+" "+ln)
+		}
+	})
 
-	m, ok := ExtractResultJSON(out)
+	m, ok := ExtractResultEvent(out)
 	normalEnd = ok && !timedOut
 	// Review I2：结果带 is_error:true（API/登录态类故障）= 基础设施故障——
 	// 会话正常退出但产物不可信，烧格子重试只会把坏格标成 blocked
@@ -98,7 +192,8 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if !normalEnd && tail == "" {
 		tail = "no result JSON from agent session"
 		if timedOut {
-			tail = "agent session killed at timeout"
+			// 预算砍与普通超时分开报；reason=budget-timeout 随 tail 进 journal note
+			tail = timeoutTail(budgetCut, cfg.Agent.MaxWallMinutes, out)
 		}
 		tail += "\n" + lastLines(string(out), 20)
 	} else if normalEnd {
@@ -114,7 +209,102 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	header := "agent: " + cell.Title + "\nprompt bytes: " + fmt.Sprint(len(prompt))
 	logPath, _ = WriteLog(cfg.Workdir, cell.ID, attempt, header, out, exitPtr, time.Since(started))
-	return normalEnd, tail, logPath
+	return normalEnd, tail, logPath, tools
+}
+
+// agentTimeout 算会话超时：格超时与 max_wall_minutes 墙钟预算取小者；
+// 预算生效时 budgetCut=true（到点由看门狗整组杀掉，失败说明带 reason=budget-timeout）。
+func agentTimeout(cfg Config, cell *Cell) (time.Duration, bool) {
+	timeout := defaultAgentTimeout
+	if cell.TimeoutSec > 0 {
+		timeout = time.Duration(cell.TimeoutSec) * time.Second
+	}
+	if cfg.Agent.MaxWallMinutes > 0 {
+		wall := time.Duration(cfg.Agent.MaxWallMinutes) * time.Minute
+		if wall < timeout {
+			return wall, true
+		}
+	}
+	return timeout, false
+}
+
+// timeoutTail 超时被杀的失败说明；预算砍与普通超时分开报（journal note 可 grep reason）。
+func timeoutTail(budgetCut bool, maxWallMin int, out []byte) string {
+	var s string
+	if budgetCut {
+		s = fmt.Sprintf("reason=budget-timeout: session killed at wall budget of %dm", maxWallMin)
+	} else {
+		s = "agent session killed at timeout"
+	}
+	if t := lastLines(string(out), 20); strings.TrimSpace(t) != "" {
+		s += "\n" + t
+	}
+	return s
+}
+
+// shouldWarnQuiet 静默告警判定：连续 quiet 无 tool_use 且距上次告警已过 quiet（每窗口最多一次）。
+func shouldWarnQuiet(lastTool, lastWarn, now time.Time, quiet time.Duration) bool {
+	if quiet <= 0 {
+		return false
+	}
+	if now.Sub(lastTool) < quiet {
+		return false
+	}
+	if !lastWarn.IsZero() && now.Sub(lastWarn) < quiet {
+		return false
+	}
+	return true
+}
+
+// decodeEvent 把一行 stream 输出解成 JSON 对象（解不动就当普通文本行）。
+func decodeEvent(ln string) (map[string]any, bool) {
+	ln = strings.TrimSpace(ln)
+	if !strings.HasPrefix(ln, "{") {
+		return nil, false
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(ln), &m); err != nil || m == nil {
+		return nil, false
+	}
+	return m, true
+}
+
+// extractToolNames 从 stream 事件里取 tool_use 的工具名：覆盖 assistant 整消息
+// 与 content_block_start 两种形态。
+func extractToolNames(m map[string]any) []string {
+	var names []string
+	if m["type"] == "assistant" {
+		if msg, ok := m["message"].(map[string]any); ok {
+			if content, ok := msg["content"].([]any); ok {
+				for _, b := range content {
+					if blk, ok := b.(map[string]any); ok && blk["type"] == "tool_use" {
+						if n, _ := blk["name"].(string); n != "" {
+							names = append(names, n)
+						}
+					}
+				}
+			}
+		}
+	}
+	if m["type"] == "content_block_start" {
+		if blk, ok := m["content_block"].(map[string]any); ok && blk["type"] == "tool_use" {
+			if n, _ := blk["name"].(string); n != "" {
+				names = append(names, n)
+			}
+		}
+	}
+	return names
+}
+
+// appendToolsDedup 去重保序地合并工具名。
+func appendToolsDedup(tools []string, seen map[string]bool, names []string) []string {
+	for _, n := range names {
+		if !seen[n] {
+			seen[n] = true
+			tools = append(tools, n)
+		}
+	}
+	return tools
 }
 
 // readRulesFile 按「可执行文件旁边上一级」找 rules.md：bin/autoloop → ../rules.md，

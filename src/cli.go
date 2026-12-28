@@ -184,6 +184,7 @@ func queueAdd(q *Queue, queuePath string, argv []string) error {
 	title := fs.String("title", "", "标题")
 	timeout := fs.Int("timeout", 0, "超时秒数，0 取类缺省")
 	stopIf := fs.String("stop-if", "", "做完后的停机检查命令")
+	model := fs.String("model", "", "本格模型覆盖（缺省用 agent.model，都空不传）")
 	if err := fs.Parse(argv); err != nil {
 		return err
 	}
@@ -212,7 +213,7 @@ func queueAdd(q *Queue, queuePath string, argv []string) error {
 		return fmt.Errorf("queue add: --verify is required (completion is only ever decided by a verify command)")
 	}
 	q.Cells = append(q.Cells, &Cell{ID: id, Kind: *kind, Title: *title, Cmd: *cmd,
-		Brief: *brief, Verify: *verify, TimeoutSec: *timeout, StopIf: *stopIf, Status: "pending"})
+		Brief: *brief, Verify: *verify, TimeoutSec: *timeout, StopIf: *stopIf, Model: *model, Status: "pending"})
 	if err := q.Save(queuePath); err != nil {
 		return err
 	}
@@ -267,7 +268,7 @@ func cmdStop(args []string) error {
 		return err
 	}
 	stop := filepath.Join(cfg.Workdir, "STOP")
-	if err := os.WriteFile(stop, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(stop, []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644); err != nil {
 		return err
 	}
 	fmt.Printf("STOP 已落：%s（正在跑的格会做完，之后的轮次立即停）\n", stop)
