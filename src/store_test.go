@@ -46,6 +46,41 @@ func TestLoadQueueCorrupt(t *testing.T) {
 	}
 }
 
+func TestLoadQueueCellValidation(t *testing.T) {
+	// 盘上队列的格子完整性：run 格缺验证命令时 shell -c '' 退出 0，完成判定空转——
+	// queue add 的入口校验挡不住手工编辑的文件，装载时同一口径再拦一次。
+	dir := t.TempDir()
+	p := filepath.Join(dir, "queue.json")
+	load := func(body string) error {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadQueue(p)
+		return err
+	}
+	err := load(`{"cells":[{"id":"r1","kind":"run","cmd":"echo hi","status":"pending"}]}`)
+	if err == nil || !strings.Contains(err.Error(), "r1") || !strings.Contains(err.Error(), "verify") {
+		t.Fatalf("run cell without verify must be rejected naming cell and verify: %v", err)
+	}
+	err = load(`{"cells":[{"id":"r2","kind":"run","verify":"true","status":"pending"}]}`)
+	if err == nil || !strings.Contains(err.Error(), "r2") || !strings.Contains(err.Error(), "cmd") {
+		t.Fatalf("run cell without cmd must be rejected naming cell and cmd: %v", err)
+	}
+	err = load(`{"cells":[{"id":"x1","kind":"mystery","verify":"true","status":"pending"}]}`)
+	if err == nil || !strings.Contains(err.Error(), "x1") || !strings.Contains(err.Error(), "mystery") {
+		t.Fatalf("unknown kind must be rejected naming cell and kind: %v", err)
+	}
+	err = load(`{"cells":[{"id":"r3","kind":"run","status":"pending"},{"id":"x2","kind":"nope","status":"pending"}]}`)
+	if err == nil || !strings.Contains(err.Error(), "r3") || !strings.Contains(err.Error(), "x2") {
+		t.Fatalf("problems must accumulate into one error: %v", err)
+	}
+	// 合法队列不受影响：refill 验证可空（判据在驱动器），齐件的 run 格照常装载
+	if err := load(`{"cells":[{"id":"rf","kind":"refill","brief":"补","status":"pending"},{"id":"ok1","kind":"run","cmd":"echo","verify":"true","status":"pending"}]}`); err != nil {
+		t.Fatalf("valid queue must load: %v", err)
+	}
+}
+
 func TestQueueRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "queue.json")
@@ -74,7 +109,8 @@ func TestQueueEnumRoundTrip(t *testing.T) {
 	p := filepath.Join(dir, "queue.json")
 	for _, kind := range []string{"run", "agent", "refill"} {
 		for _, status := range []string{"pending", "running", "done", "red", "blocked"} {
-			q := &Queue{Cells: []*Cell{{ID: "x", Kind: kind, Status: status}}}
+			// run 格补上 cmd/verify——这里测的是枚举往返，格子要过装载完整性校验
+			q := &Queue{Cells: []*Cell{{ID: "x", Kind: kind, Status: status, Cmd: "echo", Verify: "true", Brief: "b"}}}
 			if err := q.Save(p); err != nil {
 				t.Fatalf("kind=%s status=%s save: %v", kind, status, err)
 			}

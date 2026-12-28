@@ -38,9 +38,13 @@ type Cell struct {
 }
 
 // Queue 是 queue.json 的解析结果。Attempts 是驱动器执行尝试的总数，重启续计。
+// CostUSD/InputTokens/OutputTokens 是成本账本的累计（result 事件的用量；键缺席不计）。
 type Queue struct {
-	Cells    []*Cell `json:"cells"`
-	Attempts int     `json:"attempts"`
+	Cells        []*Cell `json:"cells"`
+	Attempts     int     `json:"attempts"`
+	CostUSD      float64 `json:"cost_usd,omitempty"`
+	InputTokens  int64   `json:"input_tokens,omitempty"`
+	OutputTokens int64   `json:"output_tokens,omitempty"`
 }
 
 // LoadQueue 读 queue.json；坏文件报出行号与原文片段，绝不静默当空队列。
@@ -86,6 +90,32 @@ func LoadQueue(path string) (*Queue, error) {
 			return nil, fmt.Errorf("queue: null cell entry")
 		}
 	}
+	// 格子完整性：run 格缺 verify 时 shell -c '' 退出 0，完成判定空转；
+	// queue add 的入口校验挡不住手工编辑的盘上文件，装载时同一口径再拦一次。
+	// agent 格 verify 可空是已实现语义（会话正常结束即过），不在此拦。
+	var probs []string
+	for _, c := range q.Cells {
+		if c.ID == "" {
+			probs = append(probs, "cell with empty id")
+			continue
+		}
+		switch c.Kind {
+		case "run":
+			if c.Cmd == "" {
+				probs = append(probs, fmt.Sprintf("cell %s: run cell needs cmd", c.ID))
+			}
+			if c.Verify == "" {
+				probs = append(probs, fmt.Sprintf("cell %s: run cell needs verify", c.ID))
+			}
+		case "agent", "refill":
+			// refill 的判据在驱动器（活格过线），验证命令可空
+		default:
+			probs = append(probs, fmt.Sprintf("cell %s: unknown kind %q", c.ID, c.Kind))
+		}
+	}
+	if len(probs) > 0 {
+		return nil, fmt.Errorf("queue has %d problem(s):\n  - %s", len(probs), strings.Join(probs, "\n  - "))
+	}
 	return &q, nil
 }
 
@@ -128,13 +158,16 @@ func AcquireLock(workdir string) (func(), error) {
 // JournalEntry 是 journal.jsonl 的一行。
 // Kind: pass / cell-red / infra / giveup / refill-miss。
 type JournalEntry struct {
-	Ts        string   `json:"ts"`
-	Cell      string   `json:"cell"`
-	Attempt   int      `json:"attempt"`
-	Kind      string   `json:"kind"`
-	Exit      *int     `json:"exit,omitempty"`
-	Note      string   `json:"note,omitempty"`
-	ToolsUsed []string `json:"tools_used,omitempty"` // 本次会话用过的工具名（去重、保序）；只加字段，旧条目不受影响
+	Ts           string   `json:"ts"`
+	Cell         string   `json:"cell"`
+	Attempt      int      `json:"attempt"`
+	Kind         string   `json:"kind"`
+	Exit         *int     `json:"exit,omitempty"`
+	Note         string   `json:"note,omitempty"`
+	ToolsUsed    []string `json:"tools_used,omitempty"`    // 本次会话用过的工具名（去重、保序）；只加字段，旧条目不受影响
+	CostUSD      float64  `json:"cost_usd,omitempty"`      // 会话用量（成本账本）；run 格/旧条目缺席
+	InputTokens  int64    `json:"input_tokens,omitempty"`
+	OutputTokens int64    `json:"output_tokens,omitempty"`
 }
 
 // AppendJournal 追加一行流水；没有就建文件。

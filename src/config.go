@@ -123,6 +123,31 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Sprintf("unknown key %q", k))
 		}
 	}
+	// 嵌套对象同样扫未知键：拼错的 agent.max_turms 会被结构化解码静默丢掉——
+	// 比如 max_wall_minute 少个 s，预算闸就悄悄失效了
+	nested := []struct {
+		name  string
+		value any
+		known map[string]bool
+	}{
+		{"agent", keys["agent"], map[string]bool{
+			"cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
+			"disallowed_tools": true, "extra_args": true, "max_wall_minutes": true,
+			"quiet_minutes": true, "model": true, "mcp_allow": true, "bundled_skills": true,
+		}},
+		{"admit", keys["admit"], map[string]bool{
+			"cmd": true, "interval_sec": true, "max_wait_sec": true,
+		}},
+	}
+	for _, n := range nested {
+		if m, ok := n.value.(map[string]any); ok {
+			for k := range m {
+				if !n.known[k] {
+					errs = append(errs, fmt.Sprintf("%s: unknown key %q", n.name, k))
+				}
+			}
+		}
+	}
 
 	cfg := Config{
 		MinWindow:   defaultMinWindow,

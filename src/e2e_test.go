@@ -119,6 +119,129 @@ func journalCounts(t *testing.T, workdir string) map[string]int {
 	return counts
 }
 
+func TestE2ESaveFailureStops(t *testing.T) {
+	// P0（评审）：queue.json 是唯一状态源，保不住还继续调度=内存态裸奔。
+	// 保存失败必须停机写 NEEDS-ATTENTION，且不拿内存态硬写盘上证据。
+	bin := buildDriver(t)
+	cfgPath, workdir, _ := e2eEnv(t, "")
+	// 这格把 queue.json 换成同名目录：结论落盘时 rename 必败
+	qp := filepath.Join(workdir, "queue.json")
+	writeQueue(t, workdir, []*Cell{
+		{ID: "boom", Kind: "run", Title: "炸状态文件",
+			Cmd:    fmt.Sprintf("rm %s && mkdir %s", qp, qp),
+			Verify: "true", Status: "pending"},
+	})
+	code := runDriver(t, bin, cfgPath)
+	if code != 1 {
+		t.Fatalf("queue save failure must exit nonzero, got %d", code)
+	}
+	data, err := os.ReadFile(filepath.Join(workdir, "NEEDS-ATTENTION.md"))
+	if err != nil {
+		t.Fatalf("NEEDS-ATTENTION.md missing: %v", err)
+	}
+	if !strings.Contains(string(data), "queue-save") {
+		t.Fatalf("attention file should name queue-save:\n%s", data)
+	}
+	if fi, err := os.Stat(qp); err != nil || !fi.IsDir() {
+		t.Fatalf("queue.json must stay a directory (no overwrite after failed save): %v", err)
+	}
+}
+
+func TestE2EReloadFailStops(t *testing.T) {
+	// P0（评审）：会话把 queue.json 写坏后，重读失败不能拿内存态覆盖盘上证据——停机
+	dir := t.TempDir()
+	workdir := filepath.Join(dir, "workdir")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := buildDriver(t)
+	// 假 claude：先把 queue.json 写坏，再正常结束
+	fake := filepath.Join(dir, "fake-claude")
+	body := fmt.Sprintf("#!/bin/sh\necho '{broken' > %s\necho '{\"type\":\"result\",\"result\":\"ok\"}'\nexit 0\n", filepath.Join(workdir, "queue.json"))
+	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("规则。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binding := filepath.Join(dir, "binding.md")
+	if err := os.WriteFile(binding, []byte("绑定。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`,
+		workdir, binding, fake)
+	cfgPath := filepath.Join(dir, "autoloop.json")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeQueue(t, workdir, []*Cell{
+		{ID: "ag", Kind: "agent", Title: "写坏队列", Brief: "b", Verify: "true", Status: "pending"},
+	})
+	code := runDriver(t, bin, cfgPath)
+	if code != 1 {
+		t.Fatalf("reload failure must exit nonzero, got %d", code)
+	}
+	data, err := os.ReadFile(filepath.Join(workdir, "NEEDS-ATTENTION.md"))
+	if err != nil {
+		t.Fatalf("NEEDS-ATTENTION.md missing: %v", err)
+	}
+	if !strings.Contains(string(data), "queue-reload") {
+		t.Fatalf("attention file should name queue-reload:\n%s", data)
+	}
+	raw, err := os.ReadFile(filepath.Join(workdir, "queue.json"))
+	if err != nil || string(raw) != "{broken\n" {
+		t.Fatalf("corrupt queue.json must stay untouched: %q %v", raw, err)
+	}
+}
+
+func TestE2ECostLedger(t *testing.T) {
+	// 成本账本端到端：result 事件的用量进 queue.json 与 journal，status 面板露出。
+	// min_window 缺省 5：ag 跑完（计一次）后补格会话再跑一次假模型（同价），
+	// 总量翻倍是确定性的：0.0125×2 / 11×2 / 22×2
+	dir := t.TempDir()
+	workdir := filepath.Join(dir, "workdir")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := buildDriver(t)
+	fake := filepath.Join(dir, "fake-claude")
+	body := `#!/bin/sh
+cat >/dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.0125,"usage":{"input_tokens":11,"output_tokens":22},"result":"ok"}'
+exit 0
+`
+	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("规则。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binding := filepath.Join(dir, "binding.md")
+	if err := os.WriteFile(binding, []byte("绑定。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`,
+		workdir, binding, fake)
+	cfgPath := filepath.Join(dir, "autoloop.json")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeQueue(t, workdir, []*Cell{
+		{ID: "ag", Kind: "agent", Title: "计费格", Brief: "b", Verify: "true", Status: "pending"},
+	})
+	code := runDriver(t, bin, cfgPath)
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	q := readQueue(t, workdir)
+	if q.CostUSD != 0.025 || q.InputTokens != 22 || q.OutputTokens != 44 {
+		t.Fatalf("queue totals should carry usage (ag + refill session): cost=%v in=%v out=%v", q.CostUSD, q.InputTokens, q.OutputTokens)
+	}
+	if _, out := cliRun(t, bin, "-c", cfgPath, "status"); !strings.Contains(out, "成本账本") || !strings.Contains(out, "0.0250") {
+		t.Fatalf("status panel should show the ledger: %s", out)
+	}
+}
+
 func TestE2EAThreeCellsComplete(t *testing.T) {
 	bin := buildDriver(t)
 	cfgPath, workdir, _ := e2eEnv(t, "")

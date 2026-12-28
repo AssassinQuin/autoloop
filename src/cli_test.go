@@ -31,6 +31,31 @@ func cliRun(t *testing.T, bin string, args ...string) (int, string) {
 	return code, out.String()
 }
 
+func TestValidateBypassWarning(t *testing.T) {
+	// bypassPermissions 不拒（白名单合法），但 validate 必须出提醒——
+	// 无人值守高风险口径在 binding-template 第 6 节：仅隔离容器考虑
+	bin := buildDriver(t)
+	cfgPath, _, _ := e2eEnv(t, "")
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded := strings.Replace(string(data), `"permission_mode": "auto"`, `"permission_mode": "bypassPermissions"`, 1)
+	if upgraded == string(data) {
+		t.Fatal("fixture lost: permission_mode not found in generated config")
+	}
+	if err := os.WriteFile(cfgPath, []byte(upgraded), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := cliRun(t, bin, "-c", cfgPath, "validate")
+	if code != 0 {
+		t.Fatalf("bypassPermissions stays legal: exit %d: %s", code, out)
+	}
+	if !strings.Contains(out, "bypassPermissions") || !strings.Contains(out, "警告") {
+		t.Fatalf("validate should warn on bypassPermissions: %s", out)
+	}
+}
+
 func TestValidateReportsBadShell(t *testing.T) {
 	bin := buildDriver(t)
 	dir := t.TempDir()

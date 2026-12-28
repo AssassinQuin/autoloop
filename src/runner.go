@@ -28,7 +28,8 @@ type outcome struct {
 	kind    string
 	tail    string
 	logPath string
-	tools   []string // agent 会话用过的工具名（审计用，其他 kind 为 nil）
+	tools   []string     // agent 会话用过的工具名（审计用，其他 kind 为 nil）
+	usage   SessionUsage // 会话用量（成本账本）；run 格为零值
 }
 
 // stampLog 给驱动器日志行加本机时间前缀（driver.log 的每一行都出自 logf → 这里）。
@@ -60,6 +61,11 @@ func (q *Queue) LiveCount() int {
 
 // applyOutcome 把一次尝试的结论落进队列与 journal，返回停机原因（空=继续）。
 func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
+	// 成本账本：会话用量随结论累计（红/infra/giveup 也记——token 已花掉就要记账）。
+	// 信号停机不走这里，那一格的用量不记，与 journal 无行保持一致。
+	r.queue.CostUSD += oc.usage.CostUSD
+	r.queue.InputTokens += oc.usage.InputTokens
+	r.queue.OutputTokens += oc.usage.OutputTokens
 	note := strings.TrimSpace(oc.tail + " | " + oc.logPath)
 	switch oc.kind {
 	case "pass":
@@ -69,7 +75,7 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		cell.Retries++
 		if cell.Retries > r.cfg.MaxRetries {
 			cell.Status = "blocked"
-			r.journal(cell, "cell-red", note, oc.tools)
+			r.journal(cell, "cell-red", note, oc.tools, oc.usage)
 			return "max_retries"
 		}
 		cell.Status = "red"
@@ -78,35 +84,36 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		r.consecutiveInfra++
 		cell.Status = "pending" // 退回队列，重试数不动——机器问题不烧格子额度
 		if r.consecutiveInfra >= 2 {
-			r.journal(cell, "infra", note, oc.tools)
+			r.journal(cell, "infra", note, oc.tools, oc.usage)
 			return "infra-2"
 		}
 		cell.Note = note
 	case "giveup":
 		cell.Status = "blocked"
-		r.journal(cell, "giveup", note, oc.tools)
+		r.journal(cell, "giveup", note, oc.tools, oc.usage)
 		return "giveup"
 	case "refill":
 		// 补格落空：done 但 journal 记 refill-miss（不算红，不算 pass）
 		cell.Status = "done"
 		cell.Note = note
-		r.journal(cell, "refill-miss", note, oc.tools)
+		r.journal(cell, "refill-miss", note, oc.tools, oc.usage)
 		r.consecutiveInfra = 0
 		return ""
 	default:
 		cell.Status = "pending"
-		r.journal(cell, "infra", "unknown outcome kind "+oc.kind, oc.tools)
+		r.journal(cell, "infra", "unknown outcome kind "+oc.kind, oc.tools, oc.usage)
 		return "infra-2"
 	}
-	r.journal(cell, oc.kind, note, oc.tools)
+	r.journal(cell, oc.kind, note, oc.tools, oc.usage)
 	if oc.kind == "pass" || oc.kind == "cell-red" {
 		r.consecutiveInfra = 0
 	}
 	return ""
 }
 
-func (r *runner) journal(cell *Cell, kind, note string, tools []string) {
-	e := JournalEntry{Cell: cell.ID, Attempt: cell.Attempts, Kind: kind, Note: note, ToolsUsed: tools}
+func (r *runner) journal(cell *Cell, kind, note string, tools []string, usage SessionUsage) {
+	e := JournalEntry{Cell: cell.ID, Attempt: cell.Attempts, Kind: kind, Note: note, ToolsUsed: tools,
+		CostUSD: usage.CostUSD, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens}
 	if err := AppendJournal(r.workdir, e); err != nil && r.logf != nil {
 		r.logf("journal write failed: %v", err)
 	}
@@ -217,6 +224,10 @@ func (r *runner) renderPanel() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "面板（尝试 %d/%d，活格 %d，连续基础设施故障 %d）：\n",
 		r.queue.Attempts, r.cfg.MaxAttempts, r.queue.LiveCount(), r.consecutiveInfra)
+	if r.queue.CostUSD > 0 || r.queue.InputTokens > 0 || r.queue.OutputTokens > 0 {
+		fmt.Fprintf(&b, "成本账本：$%.4f（输入 %d tok，输出 %d tok）\n",
+			r.queue.CostUSD, r.queue.InputTokens, r.queue.OutputTokens)
+	}
 	for _, c := range r.queue.Cells {
 		note := c.Note
 		if len(note) > 80 {
@@ -237,29 +248,29 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 	case "run":
 		pass, tail, logPath := RunRunCell(ctx, r.cfg, cell, cell.Attempts)
 		if pass {
-			return outcome{"pass", tail, logPath, nil}
+			return outcome{kind: "pass", tail: tail, logPath: logPath}
 		}
-		return outcome{"cell-red", tail, logPath, nil}
+		return outcome{kind: "cell-red", tail: tail, logPath: logPath}
 	case "agent", "refill":
-		normalEnd, tail, logPath, tools := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf)
+		normalEnd, tail, logPath, tools, usage := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf)
 		if _, err := os.Stat(giveupPath); err == nil {
 			gv, _ := os.ReadFile(giveupPath)
-			return outcome{"giveup", "giveup file present: " + lastLines(string(gv), 3), logPath, tools}
+			return outcome{kind: "giveup", tail: "giveup file present: " + lastLines(string(gv), 3), logPath: logPath, tools: tools, usage: usage}
 		}
 		if !normalEnd {
-			return outcome{"infra", tail, logPath, tools}
+			return outcome{kind: "infra", tail: tail, logPath: logPath, tools: tools, usage: usage}
 		}
 		if cell.Verify == "" {
 			// refill 与未写验证的 agent 格：会话正常结束即视为过（refill 的真判据在下面）
-			return outcome{"pass", tail, logPath, tools}
+			return outcome{kind: "pass", tail: tail, logPath: logPath, tools: tools, usage: usage}
 		}
 		vpass, vtail := r.verifyOnly(ctx, cell)
 		if vpass {
-			return outcome{"pass", vtail, logPath, tools}
+			return outcome{kind: "pass", tail: vtail, logPath: logPath, tools: tools, usage: usage}
 		}
-		return outcome{"cell-red", vtail, logPath, tools}
+		return outcome{kind: "cell-red", tail: vtail, logPath: logPath, tools: tools, usage: usage}
 	default:
-		return outcome{"infra", "unknown cell kind " + cell.Kind, "", nil}
+		return outcome{kind: "infra", tail: "unknown cell kind " + cell.Kind}
 	}
 }
 
@@ -350,7 +361,10 @@ func Run(ctx context.Context, cfgPath string) error {
 		}
 		if r.needsRefill() {
 			if r.insertRefill(selfExe) {
-				r.saveQueue(queuePath)
+				if err := r.saveQueue(queuePath); err != nil {
+					r.needsAttention("queue-save", "补格入队后保存失败："+err.Error())
+					return err
+				}
 			}
 		}
 		cell := r.queue.Next()
@@ -360,7 +374,10 @@ func Run(ctx context.Context, cfgPath string) error {
 		}
 		cell.Status = "running"
 		r.queue.Attempts++
-		r.saveQueue(queuePath)
+		if err := r.saveQueue(queuePath); err != nil {
+			r.needsAttention("queue-save", "标记 running 后保存失败："+err.Error())
+			return err
+		}
 		// 格级尝试数在 executeCell 入口自增——日志行打印的是即将开跑的那一次（+1）
 		r.logf("cell %s attempt %d: %s", cell.ID, cell.Attempts+1, cell.Title)
 
@@ -368,8 +385,10 @@ func Run(ctx context.Context, cfgPath string) error {
 		if cell.Kind == "agent" || cell.Kind == "refill" {
 			// 会话可能经 queue add 改过盘上的队列——重读合并，内存状态对已有 id 说了算
 			// （Review C1：不重读则补格会话写的新格被下一次 save 覆盖丢失）
-			if err := r.reloadMerged(queuePath); err != nil && r.logf != nil {
-				r.logf("queue reload after agent session failed: %v", err)
+			if err := r.reloadMerged(queuePath); err != nil {
+				// 盘上状态可疑（写坏/被清）时停机——拿内存态覆盖会把会话补的格一起抹掉
+				r.needsAttention("queue-reload", "会话后重读队列失败："+err.Error())
+				return err
 			}
 			// 合并后 cell 指针可能已被换掉，取回本格的最新指针
 			for _, c := range r.queue.Cells {
@@ -383,20 +402,26 @@ func Run(ctx context.Context, cfgPath string) error {
 			// 信号停机（Review I3）：先保住会话写盘的新格（上面已合并），
 			// 再把在跑的格退回 pending——不烧重试、不记红；半截产物由下次启动的 running 复位接手
 			cell.Status = "pending"
-			r.saveQueue(queuePath)
+			if err := r.saveQueue(queuePath); err != nil {
+				r.needsAttention("queue-save", "停机保存失败："+err.Error())
+				return err
+			}
 			return nil
 		}
 		if cell.Kind == "refill" && oc.kind == "pass" {
 			// refill 的真判据：补完之后活格过线；没过线=补不出来，不算红
 			if r.queue.LiveCount() < r.cfg.MinWindow {
-				oc = outcome{"refill", "refill-miss:无可补格", oc.logPath, oc.tools}
+				oc = outcome{kind: "refill", tail: "refill-miss:无可补格", logPath: oc.logPath, tools: oc.tools, usage: oc.usage}
 				r.lastRefillMiss = true
 			}
 		} else if cell.Kind != "refill" {
 			r.lastRefillMiss = false // 有真格子可做，补格义务解除
 		}
 		stop := r.applyOutcome(cell, oc)
-		r.saveQueue(queuePath)
+		if err := r.saveQueue(queuePath); err != nil {
+			r.needsAttention("queue-save", "格子结论落盘失败："+err.Error())
+			return err
+		}
 		if stop != "" {
 			r.needsAttention(stop, "格子 "+cell.ID+" 的结论触发了停机规则")
 			return nil
@@ -410,10 +435,13 @@ func Run(ctx context.Context, cfgPath string) error {
 	}
 }
 
-func (r *runner) saveQueue(path string) {
-	if err := r.queue.Save(path); err != nil && r.logf != nil {
-		r.logf("queue save failed: %v", err)
+// saveQueue 落盘队列。失败必须显性化：queue.json 是唯一状态源，盘上保不住
+// 还继续调度等于让内存态裸奔（反目标：闸门坏了或读不到时静默当成通过）。
+func (r *runner) saveQueue(path string) error {
+	if err := r.queue.Save(path); err != nil {
+		return fmt.Errorf("queue save: %w", err)
 	}
+	return nil
 }
 
 // reloadMerged 从盘上重读队列并与内存合并：已有 id 以内存状态为准（status/retries 归驱动器），

@@ -129,7 +129,7 @@ func TestVersionLessNumeric(t *testing.T) {
 func TestBundledSkillsSettings(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
 	cfg.Agent.BundledSkills = false
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {
 		t.Fatal("setup should end normally")
 	}
@@ -163,7 +163,7 @@ func TestBundledSkillsSettings(t *testing.T) {
 // bundled_skills 缺省 true = 完全不碰（无 --settings 旗标、无文件）。
 func TestBundledSkillsDefaultNoop(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {
 		t.Fatal("setup should end normally")
 	}
@@ -186,7 +186,7 @@ func TestMCPBundledExtraArgsOrder(t *testing.T) {
 	cfg.Agent.BundledSkills = false
 	cfg.Agent.ExtraArgs = []string{"--verbose-model", "on"}
 	cfg.Agent.MCPAllow = []string{"ssh-mcp"}
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {
 		t.Fatal("setup should end normally")
 	}

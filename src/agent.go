@@ -59,21 +59,47 @@ func ExtractResultEvent(out []byte) (map[string]any, bool) {
 	return ExtractResultJSON(out)
 }
 
+// SessionUsage 是一次会话的用量观测（成本账本取数来源）。
+type SessionUsage struct {
+	CostUSD      float64
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// extractUsage 从 result 事件对象里取 total_cost_usd 与 usage 的输入/输出 token。
+// 键缺席或类型不对一律取零——用量是观测数据，不是判定数据，缺了不影响完成判定。
+func extractUsage(m map[string]any) SessionUsage {
+	var u SessionUsage
+	if v, ok := m["total_cost_usd"].(float64); ok {
+		u.CostUSD = v
+	}
+	if um, ok := m["usage"].(map[string]any); ok {
+		if v, ok := um["input_tokens"].(float64); ok {
+			u.InputTokens = int64(v)
+		}
+		if v, ok := um["output_tokens"].(float64); ok {
+			u.OutputTokens = int64(v)
+		}
+	}
+	return u
+}
+
 // RunAgentCell 跑一个 agent 格：normalEnd=会话正常结束（有无 result JSON），
 // 出错细节进 tail，日志落盘。轮数用满（exit 1+结果）也是 normalEnd——那是格子红。
-// tools 是本次会话用过的工具名（去重、保序）供审计；logf 可为 nil（驱动器日志出口）。
-func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any)) (normalEnd bool, tail string, logPath string, tools []string) {
+// tools 是本次会话用过的工具名（去重、保序）供审计；usage 是会话用量（成本账本）；
+// logf 可为 nil（驱动器日志出口）。
+func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any)) (normalEnd bool, tail string, logPath string, tools []string, usage SessionUsage) {
 	shell, err := ResolveShell(cfg.Shell)
 	if err != nil {
-		return false, "shell resolve: " + err.Error(), "", nil
+		return false, "shell resolve: " + err.Error(), "", nil, SessionUsage{}
 	}
 	rules, err := readRules(cfg, selfExe)
 	if err != nil {
-		return false, "rules file: " + err.Error(), "", nil
+		return false, "rules file: " + err.Error(), "", nil, SessionUsage{}
 	}
 	binding, err := os.ReadFile(cfg.Binding)
 	if err != nil {
-		return false, "binding file: " + err.Error(), "", nil
+		return false, "binding file: " + err.Error(), "", nil, SessionUsage{}
 	}
 	giveupPath := filepath.Join(cfg.Workdir, "GIVEUP-"+cell.ID+".md")
 	// 踩坑本每次 spawn 现读——格子运行中改了坑本，下一个格子初始化就生效
@@ -107,11 +133,11 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if len(cfg.Agent.MCPAllow) > 0 {
 		defs, _, err := resolveMCPAllow(cfg.Agent.MCPAllow)
 		if err != nil {
-			return false, "mcp_allow resolve: " + err.Error(), "", nil
+			return false, "mcp_allow resolve: " + err.Error(), "", nil, SessionUsage{}
 		}
 		mcpFile, err := writeTempJSON(cfg.Workdir, "mcp-allow-*.json", map[string]any{"mcpServers": defs})
 		if err != nil {
-			return false, "mcp config write: " + err.Error(), "", nil
+			return false, "mcp config write: " + err.Error(), "", nil, SessionUsage{}
 		}
 		cmd += " --strict-mcp-config --mcp-config " + mcpFile
 	}
@@ -119,7 +145,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if !cfg.Agent.BundledSkills {
 		settingsFile, err := writeTempJSON(cfg.Workdir, "settings-agent-*.json", map[string]any{"disableBundledSkills": true})
 		if err != nil {
-			return false, "settings write: " + err.Error(), "", nil
+			return false, "settings write: " + err.Error(), "", nil, SessionUsage{}
 		}
 		cmd += " --settings " + settingsFile
 	}
@@ -135,7 +161,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	timeout, budgetCut := agentTimeout(cfg, cell)
 	if err := ctx.Err(); err != nil {
-		return false, "cancelled before agent", "", nil
+		return false, "cancelled before agent", "", nil, SessionUsage{}
 	}
 	started := time.Now()
 	root := cfg.Root
@@ -202,6 +228,10 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	})
 
 	m, ok := ExtractResultEvent(out)
+	var u SessionUsage
+	if ok {
+		u = extractUsage(m)
+	}
 	normalEnd = ok && !timedOut
 	// Review I2：结果带 is_error:true（API/登录态类故障）= 基础设施故障——
 	// 会话正常退出但产物不可信，烧格子重试只会把坏格标成 blocked
@@ -231,7 +261,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	header := "agent: " + cell.Title + "\nprompt bytes: " + fmt.Sprint(len(prompt))
 	logPath, _ = WriteLog(cfg.Workdir, cell.ID, attempt, header, out, exitPtr, time.Since(started))
-	return normalEnd, tail, logPath, tools
+	return normalEnd, tail, logPath, tools, u
 }
 
 // agentTimeout 算会话超时：格超时与 max_wall_minutes 墙钟预算取小者；

@@ -31,6 +31,9 @@ func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFa
 	if cell.StopIf != "" {
 		task += "\n- 停机检查（做完后驱动器自己跑）：" + cell.StopIf
 	}
+	if attempt > 1 {
+		task += "\n- 重试提醒：上一轮可能留下半截产物。动手前先核对现状（哪些已存在、哪些已完成），在现状上接着做，别重复已有效的部分。"
+	}
 	if lastFail != "" {
 		task += "\n\n## 上次失败\n\n" + lastFail
 	}

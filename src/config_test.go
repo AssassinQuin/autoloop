@@ -95,6 +95,20 @@ func TestLoadConfigUnknownKey(t *testing.T) {
 	}
 }
 
+func TestLoadConfigNestedUnknownKey(t *testing.T) {
+	// 嵌套对象拼错的键同样要报：agent.max_turms 静默丢失会让预算闸悄悄失效
+	agentTypo := strings.Replace(minimalCfg, `"cmd": "claude -p"`, `"cmd": "claude -p", "max_turms": 9`, 1)
+	_, err := LoadConfig(writeCfg(t, agentTypo))
+	if err == nil || !strings.Contains(err.Error(), "agent") || !strings.Contains(err.Error(), "max_turms") || !strings.Contains(err.Error(), "unknown") {
+		t.Fatalf("agent nested unknown key should be reported: %v", err)
+	}
+	admitTypo := `{"workdir":"w","binding":"b","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto"},"admit":{"cmd":"x","interval_sec":1,"max_wait_sec":2,"intervalsec":3}}`
+	_, err = LoadConfig(writeCfg(t, admitTypo))
+	if err == nil || !strings.Contains(err.Error(), "admit") || !strings.Contains(err.Error(), "intervalsec") {
+		t.Fatalf("admit nested unknown key should be reported: %v", err)
+	}
+}
+
 func TestLoadConfigBounds(t *testing.T) {
 	cases := map[string]string{
 		"min_window":   strings.Replace(minimalCfg, `"workdir"`, `"min_window": 1, "workdir"`, 1),

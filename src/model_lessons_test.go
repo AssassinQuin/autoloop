@@ -44,7 +44,7 @@ func TestModelSelection(t *testing.T) {
 		cfg.Agent.Model = agentModel
 		cell := agentCell()
 		cell.Model = cellModel
-		normal, _, _, _ := RunAgentCell(context.Background(), cfg, cell, 1, "", selfExe, nil)
+		normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, cell, 1, "", selfExe, nil)
 		if !normal {
 			t.Fatal("setup should end normally")
 		}
@@ -152,7 +152,7 @@ func TestLessonsFreshPerSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.LessonsFile = lp
-	if normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil); !normal {
+	if normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil); !normal {
 		t.Fatal("setup should end normally")
 	}
 	p1, err := os.ReadFile(cfg.Env["PROMPT_OUT"])
@@ -162,7 +162,7 @@ func TestLessonsFreshPerSpawn(t *testing.T) {
 	if err := os.WriteFile(lp, []byte("坑v2：改用 stream-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 2, "", selfExe, nil); !normal {
+	if normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 2, "", selfExe, nil); !normal {
 		t.Fatal("setup should end normally")
 	}
 	p2, err := os.ReadFile(cfg.Env["PROMPT_OUT"])
@@ -210,7 +210,7 @@ func TestRulesFileConfigField(t *testing.T) {
 	// 会话提示词确实吃到配置的规则
 	run2, selfExe2 := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
 	run2.RulesFile = alt
-	if normal, _, _, _ := RunAgentCell(context.Background(), run2, agentCell(), 1, "", selfExe2, nil); !normal {
+	if normal, _, _, _, _ := RunAgentCell(context.Background(), run2, agentCell(), 1, "", selfExe2, nil); !normal {
 		t.Fatal("setup should end normally")
 	}
 	prompt, err := os.ReadFile(run2.Env["PROMPT_OUT"])

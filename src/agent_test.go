@@ -64,10 +64,27 @@ func agentCell() *Cell {
 	return &Cell{ID: "c1", Kind: "agent", Title: "采样一轮", Brief: "去验证采样链路", TimeoutSec: 30}
 }
 
+func TestExtractUsage(t *testing.T) {
+	// 成本账本取数：result 事件里的 total_cost_usd 与 usage 输入/输出 token；
+	// 键缺席或类型不对一律取零——用量是观测数据，缺了不影响完成判定
+	m := map[string]any{
+		"type":           "result",
+		"total_cost_usd": 0.5,
+		"usage":          map[string]any{"input_tokens": 10.0, "output_tokens": 20.0, "cache_read_input_tokens": 99.0},
+	}
+	u := extractUsage(m)
+	if u.CostUSD != 0.5 || u.InputTokens != 10 || u.OutputTokens != 20 {
+		t.Fatalf("usage extraction broken: %+v", u)
+	}
+	if extractUsage(map[string]any{"type": "result"}) != (SessionUsage{}) {
+		t.Fatal("missing keys must yield zero usage")
+	}
+}
+
 func TestAgentCellWarnLineThenJSON(t *testing.T) {
 	// Review Focus 2：stdout 首行混入告警行，第二行才是合法 JSON——必须照样解出
 	cfg, selfExe := fakeEnv(t, "[claude-code:unrecognized_model] {\"model\":\"glm\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":2,\"result\":\"done\"}\n", "0")
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {
 		t.Fatal("warning line + valid JSON must count as normal end")
 	}
@@ -76,7 +93,7 @@ func TestAgentCellWarnLineThenJSON(t *testing.T) {
 func TestAgentCellExitOneWithResult(t *testing.T) {
 	// Review Focus 5：轮数用满=exit 1+error_max_turns——有结果 JSON 就是正常结束（格子红，不是 infra）
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"num_turns\":2,\"is_error\":false}\n", "1")
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {
 		t.Fatal("exit 1 with a result JSON is a normal end (cell-red, not infra)")
 	}
@@ -84,7 +101,7 @@ func TestAgentCellExitOneWithResult(t *testing.T) {
 
 func TestAgentCellNoOutput(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "", "1")
-	normal, tail, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, tail, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if normal {
 		t.Fatal("no JSON at all is an infrastructure failure, not a normal end")
 	}
@@ -95,7 +112,7 @@ func TestAgentCellNoOutput(t *testing.T) {
 
 func TestAgentCellPromptViaStdinChinese(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
 	if !normal {
 		t.Fatal("setup should end normally")
 	}
@@ -114,7 +131,7 @@ func TestAgentCellPromptViaStdinChinese(t *testing.T) {
 
 func TestAgentCellFlagsInCommand(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 3, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 3, "", selfExe, nil)
 	if !normal {
 		t.Fatal("setup should end normally")
 	}

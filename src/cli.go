@@ -16,6 +16,14 @@ import (
 	"time"
 )
 
+// permissionModeWarning 高风险权限模式的提醒（validate 提示，不算失败）。
+func permissionModeWarning(mode string) string {
+	if mode == "bypassPermissions" {
+		return "permission_mode: 警告：bypassPermissions 绕过全部确认，无人值守仅在隔离容器/专用机器上使用（binding-template 第 6 节口径）"
+	}
+	return ""
+}
+
 // newFlagSet 安静的旗标解析（解析失败不打满屏 usage，错误原样返回给调用方）。
 func newFlagSet(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -38,6 +46,10 @@ func cmdValidate(args []string) error {
 	}
 	var errs []string
 	fmt.Printf("config: ok (workdir=%s)\n", cfg.Workdir)
+	// 高风险权限模式出提醒（不算失败）：白名单里保留 bypassPermissions 是给隔离容器的
+	if w := permissionModeWarning(cfg.Agent.PermissionMode); w != "" {
+		fmt.Println(w)
+	}
 
 	// shell：解析 + 真跑一次 echo ok
 	shell, err := ResolveShell(cfg.Shell)

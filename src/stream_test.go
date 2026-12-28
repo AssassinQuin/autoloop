@@ -90,7 +90,7 @@ func TestAgentCellStreamsLiveLog(t *testing.T) {
 	cfg, selfExe := fakeEnv(t,
 		"{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}\n"+
 			"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\"}\n", "0")
-	normal, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 3, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 3, "", selfExe, nil)
 	if !normal {
 		t.Fatal("stream events ending with a result event should count as normal end")
 	}
