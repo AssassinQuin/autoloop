@@ -1,0 +1,205 @@
+// 状态存储：queue.json（唯一状态源，只有驱动器写）、RUN.lock 互斥、
+// journal.jsonl 流水、logs/ 每次尝试一个日志文件（spec 第 7 节）。
+// 所有文件 UTF-8、LF（spec 第 11 节）。
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Cell 是队列里的一格任务。
+// Kind: run（跑 cmd）/ agent（起一个全新短会话）/ refill（补格，驱动器内置验证）。
+// Status: pending/running/done/red/blocked——只有驱动器写。
+type Cell struct {
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"`
+	Title      string   `json:"title"`
+	Cmd        string   `json:"cmd"`         // run 类：要执行的命令
+	Brief      string   `json:"brief"`       // agent/refill 类：喂给短会话的任务说明
+	Verify     string   `json:"verify"`      // 验证命令；refill 格留空（驱动器内置判定）
+	TimeoutSec int      `json:"timeout_sec"` // 0 取类缺省（run 3600 / agent 7200）
+	StopIf     string   `json:"stop_if"`     // 格子做完后跑；退出 0 整条循环停止
+	Status     string   `json:"status"`
+	Retries    int      `json:"retries"`
+	Note       string   `json:"note"` // 最近一次验证输出的尾部
+	History    []string `json:"history"`
+}
+
+// Queue 是 queue.json 的解析结果。Attempts 是驱动器执行尝试的总数，重启续计。
+type Queue struct {
+	Cells    []*Cell `json:"cells"`
+	Attempts int     `json:"attempts"`
+}
+
+// LoadQueue 读 queue.json；坏文件报出行号与原文片段，绝不静默当空队列。
+func LoadQueue(path string) (*Queue, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("queue: %w", err)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	var q Queue
+	if err := dec.Decode(&q); err != nil {
+		// 截断文件走 ErrUnexpectedEOF（没有偏移），按文件尾定位；语法错走 SyntaxError 带偏移
+		off := -1
+		var syn *json.SyntaxError
+		if errors.As(err, &syn) {
+			off = int(syn.Offset)
+		} else if errors.Is(err, io.ErrUnexpectedEOF) {
+			off = len(data)
+		}
+		if off >= 0 {
+			line, frag := lineAndFragment(string(data), off)
+			return nil, fmt.Errorf("queue: invalid JSON at line %d near %q: %v", line, frag, err)
+		}
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return nil, fmt.Errorf("queue: not a queue object (want {\"cells\": [...]}): %v", err)
+		}
+		return nil, fmt.Errorf("queue: invalid JSON: %v", err)
+	}
+	dec = json.NewDecoder(strings.NewReader(string(data)))
+	var keys map[string]any
+	_ = dec.Decode(&keys)
+	if _, ok := keys["cells"]; !ok {
+		return nil, fmt.Errorf("queue: not a queue object (no \"cells\" key); file starts with %q", firstFragment(string(data)))
+	}
+	for _, c := range q.Cells {
+		if c == nil {
+			return nil, fmt.Errorf("queue: null cell entry")
+		}
+	}
+	return &q, nil
+}
+
+// Save 原子写：临时文件后 rename，半截文件不会出现。
+func (q *Queue) Save(path string) error {
+	data, err := json.MarshalIndent(q, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// AcquireLock 拿 RUN.lock；已有活 pid 则拒绝，死 pid 收编（崩溃恢复，Review Focus 4）。
+// 返回释放函数。锁内容 {pid, started}。
+func AcquireLock(workdir string) (func(), error) {
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(workdir, "RUN.lock")
+	if data, err := os.ReadFile(path); err == nil {
+		var l struct {
+			PID int `json:"pid"`
+		}
+		if json.Unmarshal(data, &l) == nil && l.PID > 0 && pidAlive(l.PID) {
+			return nil, fmt.Errorf("another run is active (pid %d, lock %s)", l.PID, path)
+		}
+		// 读不到/解析不了/pid 已死：一律收编——锁挡人，不挡恢复
+	}
+	body, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "started": time.Now().UTC().Format(time.RFC3339)})
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		return nil, err
+	}
+	return func() { _ = os.Remove(path) }, nil
+}
+
+// JournalEntry 是 journal.jsonl 的一行。
+// Kind: pass / cell-red / infra / giveup / refill-miss。
+type JournalEntry struct {
+	Ts      string `json:"ts"`
+	Cell    string `json:"cell"`
+	Attempt int    `json:"attempt"`
+	Kind    string `json:"kind"`
+	Exit    *int   `json:"exit,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+// AppendJournal 追加一行流水；没有就建文件。
+func AppendJournal(workdir string, e JournalEntry) error {
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		return err
+	}
+	if e.Ts == "" {
+		e.Ts = time.Now().UTC().Format(time.RFC3339)
+	}
+	line, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(workdir, "journal.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write(append(line, '\n'))
+	return err
+}
+
+// WriteLog 落一次尝试的日志：logs/<UTC戳>-<cellID>-a<n>.log。
+// 首行 header（当时的命令），尾行 # exit=… duration=…s。返回文件路径。
+func WriteLog(workdir, cellID string, attempt int, header string, out []byte, exitCode *int, dur time.Duration) (string, error) {
+	logDir := filepath.Join(workdir, "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%s-%s-a%d.log", time.Now().UTC().Format("20060102-150405"), cellID, attempt)
+	path := filepath.Join(logDir, name)
+	tail := "# exit="
+	if exitCode == nil {
+		tail += "signal"
+	} else {
+		tail += fmt.Sprintf("%d", *exitCode)
+	}
+	tail += fmt.Sprintf(" duration=%ds", int(dur.Seconds()))
+	var b []byte
+	b = append(b, header...)
+	b = append(b, '\n')
+	b = append(b, out...)
+	b = append(b, tail...)
+	b = append(b, '\n')
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// pidAlive 在平台文件里实现：unix 用 Signal(0)，windows 用 tasklist 查询。
+
+// lineAndFragment 把 JSON 偏移换算成行号并取该行片段（截断处前后留一点上下文）。
+func lineAndFragment(s string, offset int) (int, string) {
+	if offset > len(s) {
+		offset = len(s)
+	}
+	line := 1 + strings.Count(s[:offset], "\n")
+	nl := strings.IndexByte(s[:offset], '\n')
+	start := 0
+	if nl >= 0 {
+		start = nl + 1
+	}
+	end := offset + 40
+	if end > len(s) {
+		end = len(s)
+	}
+	frag := s[start:end]
+	frag = strings.ReplaceAll(frag, "\n", " ")
+	return line, frag
+}
+
+func firstFragment(s string) string {
+	if len(s) > 40 {
+		s = s[:40]
+	}
+	return strings.ReplaceAll(s, "\n", " ")
+}
