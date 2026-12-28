@@ -59,12 +59,12 @@ func usage() {
 }
 
 // 以下为占位实现，随任务逐个替换。
-func cmdValidate(args []string) error { return errNotImpl("validate") }
+func cmdValidate(args []string) error  { return errNotImpl("validate") }
 func cmdPreflight(args []string) error { return errNotImpl("preflight") }
-func cmdQueue(args []string) error { return errNotImpl("queue") }
-func cmdRun(args []string) error { return errNotImpl("run") }
-func cmdStatus(args []string) error { return errNotImpl("status") }
-func cmdStop(args []string) error { return errNotImpl("stop") }
+func cmdQueue(args []string) error     { return errNotImpl("queue") }
+func cmdRun(args []string) error       { return errNotImpl("run") }
+func cmdStatus(args []string) error    { return errNotImpl("status") }
+func cmdStop(args []string) error      { return errNotImpl("stop") }
 
 func errNotImpl(name string) error {
 	return fmt.Errorf("%s: not implemented yet", name)

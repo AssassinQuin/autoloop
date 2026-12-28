@@ -1,0 +1,221 @@
+// autoloop.json 的加载与校验。
+// 校验逐条累积、一次全列（spec 第 9 节：不带病启动）。
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+// AgentCfg 是每格短会话的调用参数（spec 第 8 节）。
+type AgentCfg struct {
+	Cmd             string   `json:"cmd"`
+	MaxTurns        int      `json:"max_turns"`
+	PermissionMode  string   `json:"permission_mode"`
+	AllowedTools    []string `json:"allowed_tools"`
+	DisallowedTools []string `json:"disallowed_tools"`
+}
+
+// AdmitCfg 是机器守护命令与等待口径（spec 第 9 节）。
+type AdmitCfg struct {
+	Cmd         string `json:"cmd"`
+	IntervalSec int    `json:"interval_sec"`
+	MaxWaitSec  int    `json:"max_wait_sec"`
+}
+
+// Config 是 autoloop.json 的解析结果。
+type Config struct {
+	Workdir     string
+	Binding     string
+	Shell       string
+	Env         map[string]string
+	Agent       AgentCfg
+	Admit       *AdmitCfg
+	Preflight   []string
+	MinWindow   int
+	MaxAttempts int
+	MaxRetries  int
+}
+
+// permissionModes 是无人值守可用的权限模式白名单。
+// default/manual/plan 不收：无人在场的循环要么逐条分类放行，要么预先锁定。
+var permissionModes = map[string]bool{
+	"auto": true, "acceptEdits": true, "dontAsk": true, "bypassPermissions": true,
+}
+
+// 缺省值（台账 Task2 裁决）：键缺席时取此值，出现时按边界校验。
+const (
+	defaultMinWindow   = 5
+	defaultMaxAttempts = 1000
+	defaultMaxRetries  = 3
+	defaultMaxTurns    = 200
+)
+
+type rawConfig struct {
+	Workdir     *string           `json:"workdir"`
+	Binding     *string           `json:"binding"`
+	Shell       *string           `json:"shell"`
+	Env         map[string]string `json:"env"`
+	Agent       *rawAgent         `json:"agent"`
+	Admit       *rawAdmit         `json:"admit"`
+	Preflight   []string          `json:"preflight"`
+	MinWindow   *int              `json:"min_window"`
+	MaxAttempts *int              `json:"max_attempts"`
+	MaxRetries  *int              `json:"max_retries"`
+}
+
+type rawAgent struct {
+	Cmd             *string  `json:"cmd"`
+	MaxTurns        *int     `json:"max_turns"`
+	PermissionMode  *string  `json:"permission_mode"`
+	AllowedTools    []string `json:"allowed_tools"`
+	DisallowedTools []string `json:"disallowed_tools"`
+}
+
+type rawAdmit struct {
+	Cmd         *string `json:"cmd"`
+	IntervalSec *int    `json:"interval_sec"`
+	MaxWaitSec  *int    `json:"max_wait_sec"`
+}
+
+// LoadConfig 读并校验配置文件；错误全部累积后一次返回。
+func LoadConfig(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	var errs []string
+	var raw rawConfig
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return Config{}, fmt.Errorf("config: invalid JSON: %w", err)
+	}
+	// 未知顶层键单独扫一遍：结构化解码会静默丢掉拼错的键
+	var keys map[string]any
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return Config{}, fmt.Errorf("config: invalid JSON: %w", err)
+	}
+	known := map[string]bool{
+		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
+		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
+	}
+	for k := range keys {
+		if !known[k] {
+			errs = append(errs, fmt.Sprintf("unknown key %q", k))
+		}
+	}
+
+	cfg := Config{
+		MinWindow:   defaultMinWindow,
+		MaxAttempts: defaultMaxAttempts,
+		MaxRetries:  defaultMaxRetries,
+	}
+	if raw.Workdir == nil || *raw.Workdir == "" {
+		errs = append(errs, "workdir: required")
+	} else {
+		cfg.Workdir = *raw.Workdir
+	}
+	if raw.Binding == nil || *raw.Binding == "" {
+		errs = append(errs, "binding: required")
+	} else {
+		cfg.Binding = *raw.Binding
+	}
+	if raw.Shell == nil || *raw.Shell == "" {
+		errs = append(errs, "shell: required")
+	} else {
+		cfg.Shell = *raw.Shell
+	}
+	cfg.Env = raw.Env
+	cfg.Preflight = raw.Preflight
+
+	if raw.MinWindow != nil {
+		if *raw.MinWindow < 2 {
+			errs = append(errs, fmt.Sprintf("min_window: must be >= 2, got %d", *raw.MinWindow))
+		} else {
+			cfg.MinWindow = *raw.MinWindow
+		}
+	}
+	if raw.MaxAttempts != nil {
+		if *raw.MaxAttempts < 1 {
+			errs = append(errs, fmt.Sprintf("max_attempts: must be >= 1, got %d", *raw.MaxAttempts))
+		} else {
+			cfg.MaxAttempts = *raw.MaxAttempts
+		}
+	}
+	if raw.MaxRetries != nil {
+		if *raw.MaxRetries < 1 {
+			errs = append(errs, fmt.Sprintf("max_retries: must be >= 1, got %d", *raw.MaxRetries))
+		} else {
+			cfg.MaxRetries = *raw.MaxRetries
+		}
+	}
+
+	if raw.Agent == nil {
+		errs = append(errs, "agent: required")
+	} else {
+		if raw.Agent.Cmd == nil || *raw.Agent.Cmd == "" {
+			errs = append(errs, "agent.cmd: required")
+		} else {
+			cfg.Agent.Cmd = *raw.Agent.Cmd
+		}
+		if raw.Agent.PermissionMode == nil || *raw.Agent.PermissionMode == "" {
+			errs = append(errs, "agent.permission_mode: required")
+		} else if !permissionModes[*raw.Agent.PermissionMode] {
+			errs = append(errs, fmt.Sprintf("agent.permission_mode: %q not allowed (auto|acceptEdits|dontAsk|bypassPermissions)", *raw.Agent.PermissionMode))
+		} else {
+			cfg.Agent.PermissionMode = *raw.Agent.PermissionMode
+		}
+		if raw.Agent.MaxTurns != nil {
+			if *raw.Agent.MaxTurns < 1 {
+				errs = append(errs, fmt.Sprintf("agent.max_turns: must be >= 1, got %d", *raw.Agent.MaxTurns))
+			} else {
+				cfg.Agent.MaxTurns = *raw.Agent.MaxTurns
+			}
+		} else {
+			cfg.Agent.MaxTurns = defaultMaxTurns
+		}
+		cfg.Agent.AllowedTools = raw.Agent.AllowedTools
+		cfg.Agent.DisallowedTools = raw.Agent.DisallowedTools
+	}
+
+	if raw.Admit != nil {
+		a := AdmitCfg{}
+		need := false
+		if raw.Admit.Cmd == nil || *raw.Admit.Cmd == "" {
+			need = true
+		} else {
+			a.Cmd = *raw.Admit.Cmd
+		}
+		if raw.Admit.IntervalSec == nil || *raw.Admit.IntervalSec < 1 {
+			need = true
+		} else {
+			a.IntervalSec = *raw.Admit.IntervalSec
+		}
+		if raw.Admit.MaxWaitSec == nil || *raw.Admit.MaxWaitSec < 1 {
+			need = true
+		} else {
+			a.MaxWaitSec = *raw.Admit.MaxWaitSec
+		}
+		if need {
+			errs = append(errs, "admit: cmd, interval_sec, max_wait_sec all required when admit is present")
+		} else {
+			cfg.Admit = &a
+		}
+	}
+
+	if len(errs) > 0 {
+		return Config{}, fmt.Errorf("config has %d problem(s):\n  - %s", len(errs), joinErrors(errs))
+	}
+	return cfg, nil
+}
+
+func joinErrors(errs []string) string {
+	out := ""
+	for i, e := range errs {
+		if i > 0 {
+			out += "\n  - "
+		}
+		out += e
+	}
+	return out
+}
