@@ -103,9 +103,10 @@ autoloop/
    - **基础设施故障**：`claude` 启动失败、没拿到结果 JSON、结果带错误标志、驱动器侧超时、`admit` 命令启动失败。不消耗这一格的重试数，格子退回 `pending`；连续两次即整条循环停止。任何一次正常结束的尝试都会把连续计数清零。
 8. 放弃通道：短会话判断这一格做不了时，写 `workdir/GIVEUP-<格id>.md` 说明原因后退出。驱动器见到就把这一格标 `blocked` 并整条循环停止。这个通道只能让循环更早停，不能让任何一格通过。
 9. 验证通过则标 `done`，然后运行 `stop_if`（如有），退出码 0 即整条循环停止。
-10. 每次尝试写一行 `journal.jsonl`（含类别：通过、格子红、基础设施故障、放弃），并在标准输出打一行状态。
+10. 每次尝试写一行 `journal.jsonl`（含类别：通过、格子红、基础设施故障、放弃，以及会话用过的工具名与会话用量），并在标准输出打一行状态。会话用量（result 事件里的 `total_cost_usd` 与输入/输出 token；键缺席即不计）累计进 `queue.json`，`status` 与 `NEEDS-ATTENTION` 面板露出「成本账本」行——只记账，不设闸。
 11. 短会话的结果 JSON 带 `is_error:true`（会话级失败：模型自杀、配额断）按基础设施故障处理，不烧这一格的重试。
 12. 驱动器收到 SIGINT/SIGTERM：在跑的格子的整组子进程被杀掉（不留孤儿会话烧 token），格子退回 `pending`——不烧重试、不记结论，下次启动接续。
+13. 队列保存失败（`queue-save`）或会话后重读队列失败（`queue-reload`）：立即停机并写 `NEEDS-ATTENTION.md`。`queue.json` 是唯一状态源，盘上保不住时继续调度等于让内存态裸奔；重读失败也不拿内存态覆盖盘上文件，会话补的格不会被静默抹掉。
 
 「补格」任务的验证由驱动器内置（活格数达到 `min_window`）；补不出来不算红，记「无可补」后继续排空队列。
 
@@ -115,7 +116,7 @@ autoloop/
 
 **状态文件**（配置里的 `workdir` 下）
 
-- `queue.json`：有序任务列表。每格：`id`、`kind`（`run`/`agent`）、`title`、`cmd`（run 类）、`brief`（agent 类）、`verify`、`timeout_sec`、`stop_if`、`status`、`retries`、`note`（最近一次验证输出的末尾若干行）、`history`。
+- `queue.json`：有序任务列表。每格：`id`、`kind`（`run`/`agent`/`refill`）、`title`、`cmd`（run 类）、`brief`（agent/refill 类）、`verify`、`timeout_sec`、`stop_if`、`model`（逐格模型覆盖）、`status`、`retries`、`attempts`（本格执行到的尝试数）、`note`（最近一次验证输出的末尾若干行）、`history`。队列级另有全局 `attempts` 与成本账本累计 `cost_usd`/`input_tokens`/`output_tokens`。装载时校验格子完整性：run 格必带 `cmd` 与 `verify`（否则 `shell -c ''` 退出 0，完成判定空转），未知 `kind`、空 `id` 拒载；agent 格 `verify` 可空是已实现语义（会话正常结束即过）。
 - `journal.jsonl`、`logs/<UTC戳>-<格id>-<第n次>.log`（首行命令、尾行退出码与时长）、`RUN.lock`、`STOP`、`NEEDS-ATTENTION.md`。
 
 状态字段只有驱动器写；`queue` 子命令没有改状态的入口。
@@ -128,17 +129,17 @@ autoloop/
 
 1. `rules.md` 全文：从现有 skill 提炼的通用纪律——闸门决定数字、自决三问、不问人（做不了就停下说明）、阶段闸四件套、发车自证、大读取派子代理、批量走 MCP、工具化与复盘。
 2. 项目绑定文件全文：配置里 `binding` 指向的项目文件，写「全绿」定义、管线命令、路径、口径。
-3. 本格任务：编号、标题、说明、验证命令、第几次尝试、上次失败时的验证输出尾部与日志尾部、`autoloop` 可执行文件的绝对路径、放弃通道的文件路径。
+3. 本格任务：编号、标题、说明、验证命令、第几次尝试、上次失败时的验证输出尾部与日志尾部、`autoloop` 可执行文件的绝对路径、放弃通道的文件路径。重试格（第 2 次起）另带幂等提醒：上一轮可能留下半截产物，先核对现状再动手。
 
 规则明写：只做这一格；不能向人提问；不能改 `queue.json` 的状态；补格只能从项目路线文件里取；做不了就走放弃通道。
 
-调用参数来自配置的 `agent` 段：命令模板、`max_turns`、`permission_mode`、`allowed_tools`、`disallowed_tools`。`permission_mode` 不设缺省，配置里没写就拒绝启动。轮数上限是硬界；`--max-budget-usd` 在代理端点下的读数未核实，不用它做闸门。
+调用参数来自配置的 `agent` 段：命令模板、`max_turns`、`permission_mode`、`allowed_tools`、`disallowed_tools`、`model`（全局模型，格子的 `model` 字段逐格覆盖）、`mcp_allow`（只挂名单里的 MCP server，驱动器自己解析）、`bundled_skills`（false=驱动器生成 settings 关内置技能）、`extra_args`（逐字追加到 spawn 参数末尾的逃生舱）、`max_wall_minutes`（墙钟预算，到点整组杀掉按失败重试）、`quiet_minutes`（无 tool_use 静默告警阈值）。`permission_mode` 不设缺省，配置里没写就拒绝启动。轮数上限是硬界；`--max-budget-usd` 在代理端点下的读数未核实，不用它做闸门。
 
-**权限模式选 `auto`**（负责人授权设计者选定并在报告里说明，2026-12-28）。官方对各模式的定位：`auto` 由分类器逐条放行或拦截，用于长任务；`bypassPermissions` 限定在隔离的容器和虚拟机里用；`dontAsk` 只放行预先列出的工具，其余拒绝。长跑发生在真机上而不是隔离环境里，所以不用 bypass；构建、测试、修红是开放动作，白名单列不全，所以不用 dontAsk。负责人现有的交互会话用的也是 `auto`。模板另外把 `AskUserQuestion` 放进 `disallowed_tools`，项目可在 `allowed_tools` 里列出常用命令以减少分类开销。`auto` 在目标机的账号和端点上是否可用，由 Windows 冒烟确认。
+**权限模式选 `auto`**（负责人授权设计者选定并在报告里说明，2026-12-28）。官方对各模式的定位：`auto` 由分类器逐条放行或拦截，用于长任务；`bypassPermissions` 限定在隔离的容器和虚拟机里用；`dontAsk` 只放行预先列出的工具，其余拒绝。长跑发生在真机上而不是隔离环境里，所以不用 bypass；构建、测试、修红是开放动作，白名单列不全，所以不用 dontAsk。负责人现有的交互会话用的也是 `auto`。模板另外把 `AskUserQuestion` 放进 `disallowed_tools`，项目可在 `allowed_tools` 里列出常用命令以减少分类开销。`auto` 在目标机的账号和端点上是否可用，由 Windows 冒烟确认。`validate` 对 `bypassPermissions` 出提醒（不拒）——白名单保留它是给隔离容器的。
 
 ## 9. 项目配置
 
-`autoloop.json`（纯数据，不用 Python，标准库可读）。校验出错时逐条报出，不带病启动。
+`autoloop.json`（纯数据，不用 Python，标准库可读）。校验出错时逐条报出，不带病启动。未知键逐条报（顶层与 `agent`/`admit` 嵌套都查）——拼错的预算键不会静默失效。
 
 - `workdir`：状态与日志目录。
 - `binding`：项目绑定文件路径。
@@ -147,7 +148,9 @@ autoloop/
 - `agent`：第 8 节的调用参数。
 - `admit`：机器守护命令、重试间隔、最长等待；不写即关闭，`status` 显示「机器守护：关」。
 - `preflight`：发车前必须全过的命令清单。
-- `min_window`、`max_units`、`max_retries`。
+- `min_window`、`max_attempts`（全局尝试上限，重启续计）、`max_retries`。
+- `lessons_file`：踩坑本路径，空=不注入；每次 spawn 前现读，改了即时生效。
+- `rules_file`：规则文件路径，空=可执行文件旁上一级的 `rules.md`。
 
 ## 10. skill
 
@@ -195,7 +198,7 @@ autoloop/
 
 ## 13. 验收
 
-1. **macOS**：`go test ./...` 全过（队列选取、通过与否的判定、重试与拦停、基础设施故障的记账与二连停机、放弃通道、停止规则、补格、提示词前缀逐字稳定、配置校验、锁恢复）；用假的模型命令和验证命令跑通四种情形——三格正常完成、一格红到拦停并落 `NEEDS-ATTENTION.md`、模型命令连续两次起不来导致停机、运行中杀掉驱动器后重启续跑。
+1. **macOS**：`go test ./...` 全过（队列选取、通过与否的判定、重试与拦停、基础设施故障的记账与二连停机、放弃通道、停止规则、补格、提示词前缀逐字稳定、配置校验、锁恢复）；用假的模型命令和验证命令跑通七种情形——三格正常完成、一格红到拦停并落 `NEEDS-ATTENTION.md`、模型命令连续两次起不来导致停机、运行中杀掉驱动器后重启续跑、队列保存失败停机、会话后重读失败停机、成本账本进账与面板露出。
 2. **Windows（负责人执行）**：`autoloop validate` 全部通过；两格冒烟循环跑完；后台启动它的会话结束后驱动器仍在运行；一次不少于 2 小时的真实等待期间模型调用数为零，结束后下一格自动开始。
 3. **本仓库**：用插件绑定跑完一轮真实流程。
 4. 插件目录内搜不到 Python。
