@@ -35,12 +35,20 @@ func ResolveShell(cfgShell string) (string, error) {
 // 超时杀整个进程组；env 是追加（os.Environ 之后），同名后者生效。
 // exitCode 约定：spawn 失败 127；超时被杀非 0（杀后读到 0 的罕见情形按 124 记）。
 func RunViaShell(shell, command, dir string, env []string, timeout time.Duration) ([]byte, int, bool, error) {
+	return runShellCommon(shell, command, dir, env, nil, timeout)
+}
+
+// runShellCommon 是 shell 执行的唯一主体：进程组启动、超时整组杀、合并输出。
+func runShellCommon(shell, command, dir string, env []string, stdin []byte, timeout time.Duration) ([]byte, int, bool, error) {
 	c := exec.Command(shell, "-c", command)
 	c.Dir = dir
 	if len(env) > 0 {
 		c.Env = append(os.Environ(), env...)
 	}
 	setProcGroup(c)
+	if stdin != nil {
+		c.Stdin = strings.NewReader(string(stdin))
+	}
 	var buf strings.Builder
 	c.Stdout = &buf
 	c.Stderr = &buf
@@ -76,6 +84,17 @@ func RunViaShell(shell, command, dir string, env []string, timeout time.Duration
 		return out, ee.ExitCode(), false, nil
 	}
 	return out, 127, false, waitErr
+}
+
+// RunViaShellStdin 是带 stdin 的同款执行（台账 Task6 裁决：Task 5 签名不动，
+// agent 格的提示词经此进 stdin，不经 argv）。stdin 为 nil 时等价 RunViaShell。
+func RunViaShellStdin(shell, command, dir string, env []string, stdin []byte, timeout time.Duration) ([]byte, int, bool, error) {
+	if stdin == nil {
+		return RunViaShell(shell, command, dir, env, timeout)
+	}
+	// 借道环境变量把字节交给内层：临时包装脚本会破坏「单出口」原则，
+	// 所以在 exec 层直连——复制 RunViaShell 的主体，多一行 Stdin 管线
+	return runShellCommon(shell, command, dir, env, stdin, timeout)
 }
 
 // envSlice 把配置的 env 映射转成 KEY=VAL 追加片。
