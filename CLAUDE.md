@@ -1,0 +1,56 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 项目
+
+autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格起一个全新 headless Claude 短会话；**一格是否完成只由该格声明的验证命令判定**，模型没有任何入口把格子标成完成。单一 Go 静态二进制，零第三方依赖。
+
+设计的唯一权威是 `docs/design.md`（17 节，含已裁决事项 §12 与来源）；改行为先对文档，文档没有的先问负责人再动代码。
+
+## 命令
+
+```bash
+bash scripts/build.sh                # 三平台交叉编译 + 组装 dist/autoloop 插件目录
+cd src && go test ./...              # 全部测试（含七情形 e2e）
+cd src && go test -run TestE2EBRedStops -v   # 跑单个测试
+./dist/autoloop/bin/autoloop -c autoloop.json validate   # 验收入口：配置/shell/claude 解析/workdir/绑定一次核完
+./dist/autoloop/bin/autoloop -c autoloop.json preflight  # 绑定文件定义的「全绿」
+./dist/autoloop/bin/autoloop -c autoloop.json status     # 面板（队列/锁/账本）
+claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清单校验（两处都要过）
+```
+
+子命令六个：`validate | preflight | queue(list/add/rm) | run | status | stop`；`-c` 指配置，缺省 `./autoloop.json`。
+
+## 架构（需要跨文件读才明白的部分）
+
+**数据流**：`autoloop.json`（workdir/binding/agent 参数/上限）→ `runner.go` 主循环取格 → agent 格经 `shell.go` 以 stdin 喂提示词调 `claude -p`（提示词 = rules.md + 绑定文件全文 + 任务 brief + journal 尾部证据，拼装在 `prompt.go`）→ 退出后跑该格 `verify` 命令 → 判级写 `store.go` 的 queue.json/journal.jsonl。完成判定只认 verify 退出码，与 claude 会话内容无关。
+
+**判级分两本账**（`runner.go`）：格子红（verify 不过）烧该格重试数，`max_retries` 尽则 blocked 拦停；基础设施故障（claude 起不来、结果 JSON 拿不到、queue 保存/重读失败）不烧重试，**连续两次即停机**。`subtype:error_max_turns` 按格子红不算基础设施故障。停机一律写 `workdir/NEEDS-ATTENTION.md`。
+
+**queue.json 是唯一状态源**：`status/retries/history` 只有驱动器写；`queue` 子命令无状态入口。驱动器保存前全格重读合并，所以运行中 `queue add/rm` 是安全的。
+
+**refill / retro（`runcell.go`）**：活格不足 `min_window` 派 refill 格（不拦停，§12 裁决 1）；每完成 `retro_every` 格插 retro 复盘格（§15，缺省关）。两者都不计入活格数。
+
+**通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。hachat 项目用它做系统通知 + 每事件点 git 自动推送（`notify.sh` 样板在其 `private/autoloop/`，不入库）。
+
+**锁与停机**：`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。
+
+**平台分叉**：`*_unix.go`/`*_windows.go` 成对——claude 解析（Windows 三形态：原生 exe / cmd 垫片经 cmd.exe / PATH）、pid 探测、路径处理。Windows 行为只能在那台机器上验收（§13.2，负责人执行）。
+
+## 硬约束（违反即返工）
+
+- `src/` 零第三方依赖（go.mod 无 require）；无 Python；目标 5 平台 `CGO_ENABLED=0`（windows/amd64、darwin、linux 各 amd64/arm64）。
+- 文件读写一律 UTF-8、LF；提示词永远走 stdin 不走 argv；注释中文、报错英文。
+- 注释与文档逐字遵守 `~/code/trains/edexteam/docs/代码注释规范.md`：WHY 不复述 WHAT、禁补丁式叙事与日期戳、测试注释三要素（测什么｜输入｜期望）。commit message 中文一句话，不放署名脚注。
+- `workdir/`、`autoloop.json`（根）、`dist/`、`bin/` 不入库。
+- **重建二进制用 `scripts/build.sh`，不要 `go build -o` 直覆 `dist/autoloop/bin/autoloop`**：构建脚本用临时文件 + `mv` 换 inode，因为驱动器可能正从这个路径跑着，原地覆写会被 macOS 签名校验 SIGKILL（2026-12-28 实测）。
+- 权限模式白名单 `auto/acceptEdits/dontAsk/bypassPermissions`，缺省 `auto`；`permission_mode` 缺失拒绝启动。
+
+## 分发（§17）
+
+单通道 = 本插件仓库：版本只写 `.claude-plugin/plugin.json` 的 `version`，build.sh 注入二进制，发版 = bump → build → commit → tag `v<version>` → push；`bin/` 平台产物入库走 git blob（禁 LFS）。目标机 `/plugin marketplace add` 后更新。
+
+## 测试口径
+
+七情形 e2e（`e2e_test.go`）是行为基准：三格完成 / 红到拦停落 NEEDS-ATTENTION / 模型命令二连崩停机 / 杀驱动器重启续跑 / 队列保存失败停机 / 会话后重读失败停机 / 成本账本。改 runner/store 相关代码，先看这七个再动手；时间相关测试用 TZ 无关断言（`timestamp_test.go`）。
