@@ -1,0 +1,305 @@
+// 六个子命令的落地（spec 第 7 节命令面）。validate 是目标机验收入口：
+// 一条命令查完配置、claude、shell、workdir，任何一项坏都逐条列出。
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// newFlagSet 安静的旗标解析（解析失败不打满屏 usage，错误原样返回给调用方）。
+func newFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+// cmdRun 进主循环（context.Background：驱动器以自身进程生命周期为界）。
+func cmdRun(args []string) error {
+	return Run(context.Background(), cfgPath)
+}
+
+func cmdValidate(args []string) error {
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	var errs []string
+	fmt.Printf("config: ok (workdir=%s)\n", cfg.Workdir)
+
+	// shell：解析 + 真跑一次 echo ok
+	shell, err := ResolveShell(cfg.Shell)
+	if err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		_, code, _, serr := RunViaShell(shell, "echo ok", "", envSlice(cfg.Env), 30*time.Second)
+		if serr != nil || code != 0 {
+			errs = append(errs, fmt.Sprintf("shell %s cannot run 'echo ok' (exit %v, err %v)", shell, code, serr))
+		} else {
+			fmt.Printf("shell: ok (%s)\n", shell)
+		}
+	}
+
+	// claude：三形态解析 + --version 真跑
+	claude, form, err := ResolveClaude()
+	if err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		probe := fmt.Sprintf("%s --version", quoteIfNeeded(claude))
+		if form == "cmd" {
+			probe = fmt.Sprintf("cmd /c %s --version", quoteIfNeeded(claude))
+		}
+		out, code, _, serr := RunViaShell(shellSafe(cfg), probe, "", envSlice(cfg.Env), 60*time.Second)
+		if serr != nil || code != 0 {
+			errs = append(errs, fmt.Sprintf("claude --version failed (exit %v, err %v)", code, serr))
+		} else {
+			fmt.Printf("claude: ok (%s form) %s\n", form, firstNonEmptyLine(string(out)))
+		}
+	}
+
+	// workdir：可创建、可写
+	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
+		errs = append(errs, fmt.Sprintf("workdir %s not creatable: %v", cfg.Workdir, err))
+	} else {
+		probe := filepath.Join(cfg.Workdir, ".validate-probe")
+		if err := os.WriteFile(probe, []byte("ok"), 0o644); err != nil {
+			errs = append(errs, fmt.Sprintf("workdir %s not writable: %v", cfg.Workdir, err))
+		} else {
+			_ = os.Remove(probe)
+			fmt.Printf("workdir: ok (%s)\n", cfg.Workdir)
+		}
+	}
+
+	// 绑定文件在不在（agent 格每次都要读）
+	if _, err := os.ReadFile(cfg.Binding); err != nil {
+		errs = append(errs, fmt.Sprintf("binding %s unreadable: %v", cfg.Binding, err))
+	} else {
+		fmt.Printf("binding: ok (%s)\n", cfg.Binding)
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("validate failed, %d problem(s):\n  - %s", len(errs), strings.Join(errs, "\n  - "))
+	}
+	fmt.Println("validate: all checks passed")
+	return nil
+}
+
+func cmdPreflight(args []string) error {
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	if len(cfg.Preflight) == 0 {
+		fmt.Println("preflight: no commands configured, passing")
+		return nil
+	}
+	shell, err := ResolveShell(cfg.Shell)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, c := range cfg.Preflight {
+		_, code, _, serr := RunViaShell(shell, c, cfg.Workdir, envSlice(cfg.Env), 600*time.Second)
+		if serr != nil || code != 0 {
+			failed = append(failed, fmt.Sprintf("  - exit=%v err=%v cmd: %s", code, serr, c))
+		} else {
+			fmt.Printf("preflight ok: %s\n", c)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("preflight failed, %d/%d command(s):\n%s", len(failed), len(cfg.Preflight), strings.Join(failed, "\n"))
+	}
+	fmt.Printf("preflight: all %d passed\n", len(cfg.Preflight))
+	return nil
+}
+
+func cmdQueue(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("queue: need list|add|rm")
+	}
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
+		return err
+	}
+	queuePath := filepath.Join(cfg.Workdir, "queue.json")
+	var q *Queue
+	if _, err := os.Stat(queuePath); err == nil {
+		if q, err = LoadQueue(queuePath); err != nil {
+			return err
+		}
+	} else {
+		q = &Queue{}
+	}
+	switch args[0] {
+	case "list":
+		fmt.Print(renderQueueText(q))
+		return nil
+	case "add":
+		return queueAdd(q, queuePath, args[1:])
+	case "rm":
+		if len(args) < 2 {
+			return fmt.Errorf("queue rm: need an id")
+		}
+		for i, c := range q.Cells {
+			if c.ID == args[1] {
+				q.Cells = append(q.Cells[:i], q.Cells[i+1:]...)
+				return q.Save(queuePath)
+			}
+		}
+		return fmt.Errorf("queue rm: no cell %s", args[1])
+	default:
+		return fmt.Errorf("queue: unknown subcommand %q", args[0])
+	}
+}
+
+func queueAdd(q *Queue, queuePath string, argv []string) error {
+	fs := newFlagSet("queue add")
+	kind := fs.String("kind", "run", "run|agent|refill")
+	cmd := fs.String("cmd", "", "run 类要执行的命令")
+	brief := fs.String("brief", "", "agent/refill 类的任务说明")
+	verify := fs.String("verify", "", "验证命令（必填，refill 除外）")
+	title := fs.String("title", "", "标题")
+	timeout := fs.Int("timeout", 0, "超时秒数，0 取类缺省")
+	stopIf := fs.String("stop-if", "", "做完后的停机检查命令")
+	if err := fs.Parse(argv); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("queue add: need exactly one <id>")
+	}
+	id := fs.Arg(0)
+	for _, c := range q.Cells {
+		if c.ID == id {
+			return fmt.Errorf("queue add: %s already exists", id)
+		}
+	}
+	switch *kind {
+	case "run":
+		if *cmd == "" {
+			return fmt.Errorf("queue add: --cmd is required for run cells")
+		}
+	case "agent", "refill":
+		if *brief == "" {
+			return fmt.Errorf("queue add: --brief is required for %s cells", *kind)
+		}
+	default:
+		return fmt.Errorf("queue add: --kind must be run|agent|refill")
+	}
+	if *verify == "" && *kind != "refill" {
+		return fmt.Errorf("queue add: --verify is required (completion is only ever decided by a verify command)")
+	}
+	q.Cells = append(q.Cells, &Cell{ID: id, Kind: *kind, Title: *title, Cmd: *cmd,
+		Brief: *brief, Verify: *verify, TimeoutSec: *timeout, StopIf: *stopIf, Status: "pending"})
+	if err := q.Save(queuePath); err != nil {
+		return err
+	}
+	fmt.Printf("added %s [%s] %s\n", id, *kind, *title)
+	return nil
+}
+
+func cmdStatus(args []string) error {
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	queuePath := filepath.Join(cfg.Workdir, "queue.json")
+	var q *Queue
+	if _, err := os.Stat(queuePath); err == nil {
+		if q, err = LoadQueue(queuePath); err != nil {
+			return err
+		}
+	} else {
+		q = &Queue{}
+	}
+	r := &runner{cfg: cfg, queue: q, workdir: cfg.Workdir}
+	if len(q.Cells) == 0 {
+		fmt.Println("面板空（尚无任何格）")
+	} else {
+		fmt.Print(r.renderPanel())
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Workdir, "RUN.lock")); err == nil {
+		if data, err2 := os.ReadFile(filepath.Join(cfg.Workdir, "RUN.lock")); err2 == nil {
+			fmt.Printf("锁：%s\n", strings.TrimSpace(string(data)))
+		}
+	} else {
+		fmt.Println("锁：无（驱动器未在跑）")
+	}
+	if cfg.Admit != nil {
+		fmt.Printf("机器守护：%s（间隔 %ds，最长等 %ds）\n", cfg.Admit.Cmd, cfg.Admit.IntervalSec, cfg.Admit.MaxWaitSec)
+	} else {
+		fmt.Println("机器守护：关")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Workdir, "NEEDS-ATTENTION.md")); err == nil {
+		fmt.Println("⚠ 存在 NEEDS-ATTENTION.md——先读它")
+	}
+	return nil
+}
+
+func cmdStop(args []string) error {
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
+		return err
+	}
+	stop := filepath.Join(cfg.Workdir, "STOP")
+	if err := os.WriteFile(stop, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("STOP 已落：%s（正在跑的格会做完，之后的轮次立即停）\n", stop)
+	return nil
+}
+
+// ——小工具——
+
+func renderQueueText(q *Queue) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "队列（尝试 %d）：\n", q.Attempts)
+	for _, c := range q.Cells {
+		fmt.Fprintf(&b, "- %s [%s] %s %s（重试 %d）\n", c.ID, c.Kind, c.Status, c.Title, c.Retries)
+	}
+	return b.String()
+}
+
+func loadCfgWorkdir() string {
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return "."
+	}
+	return cfg.Workdir
+}
+
+func shellSafe(cfg Config) string {
+	s, err := ResolveShell(cfg.Shell)
+	if err != nil {
+		return "/bin/sh"
+	}
+	return s
+}
+
+func quoteIfNeeded(p string) string {
+	if strings.ContainsAny(p, " \t") {
+		return "\"" + p + "\""
+	}
+	return p
+}
+
+func firstNonEmptyLine(s string) string {
+	for _, ln := range strings.Split(s, "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln != "" {
+			return ln
+		}
+	}
+	return ""
+}

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 )
@@ -57,16 +56,4 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: autoloop [-c <config>] validate|preflight|queue|run|status|stop")
-}
-
-// 以下为占位实现，随任务逐个替换（run 已接：e2e 走二进制）。
-func cmdValidate(args []string) error  { return errNotImpl("validate") }
-func cmdPreflight(args []string) error { return errNotImpl("preflight") }
-func cmdQueue(args []string) error     { return errNotImpl("queue") }
-func cmdRun(args []string) error       { return Run(context.Background(), cfgPath) }
-func cmdStatus(args []string) error    { return errNotImpl("status") }
-func cmdStop(args []string) error      { return errNotImpl("stop") }
-
-func errNotImpl(name string) error {
-	return fmt.Errorf("%s: not implemented yet", name)
 }
