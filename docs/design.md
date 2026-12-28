@@ -74,15 +74,15 @@
 autoloop/
   .claude-plugin/plugin.json
   .claude-plugin/marketplace.json      本地 marketplace，供 /plugin marketplace add 与 install
-  bin/autoloop                          构建产物（unix），不入 git
-  bin/autoloop.exe                      构建产物（windows），不入 git；bin/ 自动进 Bash 的 PATH
+  bin/autoloop                          启动脚本（POSIX shell，按 uname 选平台产物再 exec），入库
+  bin/autoloop-<平台>.<ext>             三个平台构建产物，发布时入库（第 17 节）；bin/ 自动进 Bash 的 PATH
   skills/autoloop/SKILL.md              薄 skill：负责人说「自主模式」时模型做什么
   rules.md                              驱动器每次喂给短会话的规则全文
   scripts/build.sh                      一次构建三个平台，产出 dist/（可安装的插件目录）
   src/                                  Go 模块与测试
 ```
 
-这一版没有 hook。可执行文件是构建产物，不进 git；`scripts/build.sh` 产出 `dist/autoloop/`，整个目录拷到目标机就是可安装的插件，目标机不需要 Go。设计文档先落在本仓库 `docs/superpowers/specs/`，建仓时随迁。
+这一版没有 hook。可执行文件随插件仓库分发：发布时三平台产物入库，目标机装/更插件即得二进制，不需要 Go（第 17 节）；`scripts/build.sh` 产出 `dist/autoloop/` 供本机自测。设计文档先落在本仓库 `docs/superpowers/specs/`，建仓时随迁。
 
 ## 7. 驱动器
 
@@ -189,6 +189,9 @@ autoloop/
 4. 设计批准执行。旧机制（`.claude/skills/autonomous-mode`、`tools/league/taskpanel.py` 及其测试、机器上的 `.claude/settings.json` hook）在 Windows 验收通过前一律不动，通过后退役，删除前另列清单等确认。
 5. `max_attempts` 缺省 1000（按尝试计、重启续计；项目可在配置里改小）。
 6. 无人值守权限模式白名单固定为 `auto` / `acceptEdits` / `dontAsk` / `bypassPermissions`，本项目缺省用 `auto`；`validate` 对 `bypassPermissions` 出提醒不算失败。（5、6 为负责人 2026-12-28 会话内确认补记）
+7. 循环要有自动目标优化：复盘格机制（第 15 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板）
+8. 要有定期报告与通知：完成通知、进度报告、队列改动与复盘结论报告（第 16 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板）
+9. 发版要有版本号、git 插件通道分发与更新、全平台免编译：单通道 = 插件仓库本身，bin/ 平台产物入库，版本只写 plugin.json（第 17 节）。（负责人 2026-12-28 拍板）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 
@@ -196,7 +199,7 @@ autoloop/
 - 放弃通道（第 7 节）。依据是现有纪律「做不了就停下报告，不硬耗」；省掉不可能的格被原样重试三次。
 - `max_attempts` 按尝试计、重启续计。
 - 驱动器前台运行，后台化交给启动方；Windows 上是否存活列入验收。
-- 可执行文件不进 git，以 `dist/` 目录分发。
+- 可执行文件不进 git，以 `dist/` 目录分发。（第 17 节推翻，2026-12-28：发布时平台产物入库随插件分发）
 - `claude` 在 Windows 上按三种形态解析。
 
 **外部评审遗留、未拍板（2026-12-28 第二份评审提出）**
@@ -205,12 +208,11 @@ autoloop/
 - 费用闸 `max_cost_usd`（现行第 10 条：只记账不设闸）
 - 验证防绕弱：refill 验证命令白名单，或关键文件哈希校验
 - 处理 blocked 格的显式子命令（`queue retry <id>` / `queue skip <id>`）
-- GitHub Actions 三平台多时区 CI；Release 二进制分发方式
 
 ## 13. 验收
 
 1. **macOS**：`go test ./...` 全过（队列选取、通过与否的判定、重试与拦停、基础设施故障的记账与二连停机、放弃通道、停止规则、补格、提示词前缀逐字稳定、配置校验、锁恢复）；用假的模型命令和验证命令跑通七种情形——三格正常完成、一格红到拦停并落 `NEEDS-ATTENTION.md`、模型命令连续两次起不来导致停机、运行中杀掉驱动器后重启续跑、队列保存失败停机、会话后重读失败停机、成本账本进账与面板露出。
-2. **Windows（负责人执行）**：`autoloop validate` 全部通过；两格冒烟循环跑完；后台启动它的会话结束后驱动器仍在运行；一次不少于 2 小时的真实等待期间模型调用数为零，结束后下一格自动开始。
+2. **Windows（负责人执行）**：`autoloop validate` 全部通过；两格冒烟循环跑完；后台启动它的会话结束后驱动器仍在运行；一次不少于 2 小时的真实等待期间模型调用数为零，结束后下一格自动开始；`bin/autoloop` 启动脚本在 Git Bash 下解析到正确平台产物；插件更新重 clone 时若驱动器正从旧 cache 目录运行，运行不损坏（Windows 文件锁行为实测）。
 3. **本仓库**：用插件绑定跑完一轮真实流程。
 4. 插件目录内搜不到 Python。
 
@@ -222,9 +224,57 @@ autoloop/
 - `scripts/build.sh` 与 marketplace 清单的具体内容。
 - `status` 的排版。
 
+## 15. 复盘格（已定，Windows 验收通过后实现）
+
+负责人 2026-12-28 拍板「要有自动目标优化」。三条路比较：A 经验自动沉淀（每格结论自动追加踩坑本，不动队列权限）；B 复盘格（下）；C 目标自重写（复盘可改绑定文件的「全绿」定义——模型改自己的及格线，正中反目标，不做）。选 B；A 是 B 的子集（本节会话输入本来就带 journal 证据，踩坑本照常注入），不单做。
+
+**信任边界**：模型「往队列加格」的权限补格已经开了——新格靠各自验证命令把关。复盘只推广这个边界，不碰判级：模型提议，闸门裁决。铁线两条：复盘永远不能把任何格标成 done；只能动 pending 格（done/running/red/blocked 一律不碰）。
+
+**机制**
+
+- 触发：每完成 `retro_every` 格（配置，0=关，缺省关）在队尾插一格 `retro` 类内置任务；同时最多一格，且与补格互斥——活格不足先补格，饿死风险优先于优化。
+- 会话输入：rules.md、绑定文件、journal 尾部若干行、当前队列面板、路线文件路径、selfExe 绝对路径、这是第几次复盘、还剩几次。
+- 获准三件事：改写路线文件（规则约束，驱动器不校验内容）；`queue add` 加新 pending 格；`queue rm <id>` 删格（子命令侧校验，仅 pending 放行）。不做重排——删了重加即可表达顺序，少开一个口子。
+- 不获准：改任何已写入格的 `cmd`/`verify`——验证命令一经写入即冻结（设计者自定，负责人可改），改验证等于改及格线，与 C 只差一步；碰状态字段。
+- 判级：正常结束即过（同 agent 格 verify 可空语义），journal 记 `retro` 类别，note 带改动摘要；「现状不改」是合法结论，不强制凑改动。启动失败、无结果 JSON、超时按基础设施故障。
+- 约束：`LiveCount` 不计 retro 格（同 refill）；`max_retros`（整次 run 上限，配置）与全局 `max_attempts` 双闸；计入成本账本。
+- 报告：复盘结束走第 16 节通知，事件带改动摘要——后续任务的修改对人可见。
+- 防绕：模型加的格验证命令可能是 `true`——§12 未定项「refill 验证命令白名单」对 retro 一并适用，做就一起做。
+- 等价表达：复盘想「这格不用做了」= 删 pending 格；想「换条路」= 删旧格加新格并改路线文件。blocked 格救不了（删不掉），必须人来。
+
+## 16. 通知与定期报告（已定，Windows 验收通过后实现）
+
+负责人 2026-12-28 拍板：要有定期报告、完成通知、当前进度、队列改动与复盘结论的报告。这推翻第 3 节非目标里的「通知渠道（停机只落文件和退出码）」——文件与退出码照旧，通知是加在之上的出口。
+
+**形态与 `admit` 同构**：配置一条 `notify` 命令，驱动器在事件点调用；不设缺省，不写即关闭，`status` 显示「通知：关」。驱动器不挑渠道（osascript、Windows toast、webhook 都是项目配置的事），只保证把结构化事件以一行 JSON 从 stdin 交给命令（event、cell_id、title、attempt、cost、改动摘要、面板文本），命令走配置的 shell 与第 11 节同一套解析。
+
+**事件点**
+
+- `cell-done`：格子完成，带耗时与费用。
+- `cell-red`：格子红，带验证输出尾部；达到 `max_retries` 的 blocked 归入下一类。
+- `stopped`：任一停机（拦停、二连故障、放弃通道、队列保存/重读失败、`max_attempts`），带原因与面板。
+- `retro`：复盘结束，带改动摘要（第 15 节）。
+- `report`：定期进度报告——当前面板 + 最近几条 journal。墙钟间隔 `report_minutes`（配置，0=关）；驱动器单线程，「定期」以格为界：每格结束与 admit 等待循环每轮检查间隔，超了就发。纯驱动器动作，零模型调用，不破目标 3。
+
+**失败处理**：通知命令失败或超时不停循环——通知不是闸门；但记 journal（类别 `notify-fail`）并打一行日志，不静默。
+
+## 17. 版本、分发与更新（已定，Windows 验收通过后实现）
+
+负责人 2026-12-28 拍板：发版要有版本号、走 git 自动更新、所有平台不用自己编译。官方机制先核实（2026-12-28 实抓，出处见来源）：git 型 marketplace 的更新 = 检查远端后**整仓重新 clone 替换**，已装插件跑的是 cache 副本（版本变则装新副本，旧副本 14 天后清理）；`bin/` 是官方标准布局，插件启用期间挂 Bash 工具的 PATH（排在用户 PATH 之后，遮不住系统命令）；**二进制以普通 git blob 进插件仓库是机制内做法**，Git LFS 是明确反模式（clone 永不拉 LFS 内容，只得到指针文件）；marketplace 没有任何字段能替用户打开 auto-update。
+
+**决定：单通道 = 插件仓库本身。** 不另设 GitHub Releases 渠道——官方未背书 Release 资产 URL 做 archive 源，多一条通道多一份漂移。
+
+- **版本号**：只写在 plugin.json 的 `version`（官方推荐二选一：每次发版 bump，或两边都不写随 commit；两边都写时 plugin.json 胜出且 validate 警告）。`scripts/build.sh` 读它经 `-ldflags` 注入二进制；`autoloop version` 打印，`status` 露出版本行；git tag `v<version>` 镜像。
+- **bin/ 入库**（推翻第 6 节与 §12 设计者自定的「不进 git」）：`bin/autoloop-darwin-arm64`、`bin/autoloop-linux-amd64`、`bin/autoloop-windows-amd64.exe` 三个平台产物 + `bin/autoloop` 启动脚本（POSIX shell，按 `uname` 选产物再 exec——bin/ 不做平台分发是官方明说的，选型靠启动脚本）。普通 blob，禁 LFS；每次发版约 +6 MB 历史，可接受。
+- **发版**：开发机 `scripts/release.sh`：bump plugin.json → build.sh 产物写入 bin/ → commit「release vX.Y.Z」→ 打 tag → push。GitHub Actions 在 tag 上跑三平台测试矩阵（ubuntu/macos/windows × UTC/Asia/Shanghai/America/New_York）作闸门，红了删 tag 修完重来；CI 不回写仓库。
+- **更新**：目标机一次 `/plugin marketplace add <owner>/autoloop`。默认手动 `claude plugin update autoloop@<marketplace>`；要自动，用户在 `/plugin` → Marketplaces 里打开 auto-update（开启后每个交互会话首条消息后随机 ≤10 分钟刷新一次）。插件侧无法替用户开启，README 写明这两条。
+- **与长跑的关系**：更新替换的是盘上 cache 副本，运行中的驱动器继续跑旧二进制，下次发车生效——**不做运行中自更**（Windows 锁运行中的 exe，自更换是新的失败面）。
+- **已知限制**：claude.ai/组织同步拒收带顶层 bin/ 的插件（官方明文）——本插件只走 Claude Code marketplace 渠道，不受影响；Windows 上插件 bin/ 里 `.exe` 的 PATH 行为文档未写明，由启动脚本规避，验收实测。
+
 ## 来源
 
 - code.claude.com/docs/en/hooks、/headless、/cli-reference、/plugins/manifest-reference（hook 退出码与拦停上限、`onFailure`、压缩后重读、插件结构）。
 - anthropic.com/engineering/effective-context-engineering-for-ai-agents；developers.openai.com/blog/run-long-horizon-tasks-with-codex；github.com/gsd-build/get-shit-done（完成判定外移的三家说法）。
 - msys2.org/docs/filesystem-paths（路径改写）；go.dev/wiki/WindowsCrossCompiling（交叉编译）。
+- code.claude.com/docs/en/plugins/ install、loading、host-marketplace、manifest-reference、marketplace-reference、components、dependencies（marketplace 更新为整仓重 clone、auto-update 默认关且时机、bin/ 语义与 PATH 顺序、computed version 与发版推荐、archive 源限制、LFS 反模式、claude.ai 拒收 bin/）（2026-12-28 实抓）。
 - 三路调研的其余引用未逐条复核。
