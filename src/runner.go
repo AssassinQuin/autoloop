@@ -1,0 +1,362 @@
+// run 主循环（spec 第 7 节）：取格 → 执行 → 验证 → 记账，红了不跳格。
+// 停止规则全部是配置里的数；任何停机都写 NEEDS-ATTENTION.md，不静默退出。
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// runner 持有一轮 run 的全部状态。queue 之外的字段不入盘（重启归零是可接受的口径：
+// 连续 infra 计数跨重启清零意味着重启本身就证明了进程断过一次）。
+type runner struct {
+	cfg              Config
+	queue            *Queue
+	workdir          string
+	logf             func(string, ...any)
+	consecutiveInfra int
+}
+
+// outcome 是一次尝试的结论。kind: pass / cell-red / infra / giveup。
+type outcome struct {
+	kind    string
+	tail    string
+	logPath string
+}
+
+// Next 取下一个可做的格：第一个 pending 或 red（red 在队首挡住后面的格——不跳格）。
+func (q *Queue) Next() *Cell {
+	for _, c := range q.Cells {
+		if c.Status == "pending" || c.Status == "red" {
+			return c
+		}
+	}
+	return nil
+}
+
+// LiveCount 活格数：非 done、非 blocked、refill 格不计（它自己补的是别的格）。
+func (q *Queue) LiveCount() int {
+	n := 0
+	for _, c := range q.Cells {
+		if c.Kind == "refill" || c.Status == "done" || c.Status == "blocked" {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// applyOutcome 把一次尝试的结论落进队列与 journal，返回停机原因（空=继续）。
+func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
+	note := strings.TrimSpace(oc.tail + " | " + oc.logPath)
+	switch oc.kind {
+	case "pass":
+		cell.Status = "done"
+		cell.Note = note
+	case "cell-red":
+		cell.Retries++
+		if cell.Retries > r.cfg.MaxRetries {
+			cell.Status = "blocked"
+			r.journal(cell, "cell-red", note)
+			return "max_retries"
+		}
+		cell.Status = "red"
+		cell.Note = note
+	case "infra":
+		r.consecutiveInfra++
+		if r.consecutiveInfra >= 2 {
+			r.journal(cell, "infra", note)
+			return "infra-2"
+		}
+		cell.Status = "pending" // 退回队列，重试数不动——机器问题不烧格子额度
+		cell.Note = note
+	case "giveup":
+		cell.Status = "blocked"
+		r.journal(cell, "giveup", note)
+		return "giveup"
+	default:
+		cell.Status = "pending"
+		r.journal(cell, "infra", "unknown outcome kind "+oc.kind)
+		return "infra-2"
+	}
+	r.journal(cell, oc.kind, note)
+	if oc.kind == "pass" || oc.kind == "cell-red" {
+		r.consecutiveInfra = 0
+	}
+	return ""
+}
+
+func (r *runner) journal(cell *Cell, kind, note string) {
+	e := JournalEntry{Cell: cell.ID, Attempt: r.queue.Attempts, Kind: kind, Note: note}
+	if err := AppendJournal(r.workdir, e); err != nil && r.logf != nil {
+		r.logf("journal write failed: %v", err)
+	}
+}
+
+// budgetExceeded 尝试总数到顶（含补格与重试；重启续计）。
+func (r *runner) budgetExceeded() string {
+	if r.queue.Attempts >= r.cfg.MaxAttempts {
+		return "max_attempts"
+	}
+	return ""
+}
+
+// stopFilePresent 负责人请求停止。
+func (r *runner) stopFilePresent() string {
+	if _, err := os.Stat(filepath.Join(r.workdir, "STOP")); err == nil {
+		return "stop-file"
+	}
+	return ""
+}
+
+// runStopIf 格子做完后的停机检查：退出 0 即停；起不来或非 0 都继续（停机从保守）。
+func (r *runner) runStopIf(cell *Cell) string {
+	if cell.StopIf == "" {
+		return ""
+	}
+	shell, err := ResolveShell(r.cfg.Shell)
+	if err != nil {
+		return ""
+	}
+	_, code, _, _ := RunViaShell(shell, cell.StopIf, r.workdir, envSlice(r.cfg.Env), 300*time.Second)
+	if code == 0 {
+		return "stop_if"
+	}
+	return ""
+}
+
+// needsRefill 活格不足窗口线且没有开着口的补格格。
+func (r *runner) needsRefill() bool {
+	if r.queue.LiveCount() >= r.cfg.MinWindow {
+		return false
+	}
+	for _, c := range r.queue.Cells {
+		if c.Kind == "refill" && (c.Status == "pending" || c.Status == "red" || c.Status == "running") {
+			return false
+		}
+	}
+	return true
+}
+
+// insertRefill 队尾插一格格格补格任务；返回是否插入。
+func (r *runner) insertRefill(selfExe string) bool {
+	if !r.needsRefill() {
+		return false
+	}
+	id := fmt.Sprintf("refill-%d", len(r.queue.Cells)+1)
+	// 保证 id 唯一（done 的旧 refill 还占着号）
+	for i := 1; ; i++ {
+		cand := fmt.Sprintf("refill-%d", i)
+		taken := false
+		for _, c := range r.queue.Cells {
+			if c.ID == cand {
+				taken = true
+				break
+			}
+		}
+		if !taken {
+			id = cand
+			break
+		}
+	}
+	brief := fmt.Sprintf(`活格（活动+待办）不足 %d，从绑定文件描述的排产路线里补格。
+用 %s queue add --kind run|agent --cmd <命令> --verify <验证> --title <标题> [--brief <说明>] <id> 逐格加入队列。
+补不出可补的格时走放弃通道（写明「无可补」），不要硬凑。`, r.cfg.MinWindow, selfExe)
+	r.queue.Cells = append(r.queue.Cells, &Cell{ID: id, Kind: "refill", Title: "补格",
+		Brief: brief, Status: "pending"})
+	return true
+}
+
+// needsAttention 任何停机的落盘记录：原因 + 面板 + 最近流水 + 日志路径。
+func (r *runner) needsAttention(reason, detail string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# NEEDS-ATTENTION\n\n原因：%s\n\n%s\n\n", reason, detail)
+	b.WriteString(r.renderPanel())
+	b.WriteString("\n\n流水尾部：\n")
+	if data, err := os.ReadFile(filepath.Join(r.workdir, "journal.jsonl")); err == nil {
+		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		if len(lines) > 5 {
+			lines = lines[len(lines)-5:]
+		}
+		for _, ln := range lines {
+			b.WriteString("- " + ln + "\n")
+		}
+	}
+	fmt.Fprintf(&b, "\n日志目录：%s\n", filepath.Join(r.workdir, "logs"))
+	_ = os.WriteFile(filepath.Join(r.workdir, "NEEDS-ATTENTION.md"), []byte(b.String()), 0o644)
+}
+
+// renderPanel 面板文本（status 与 NEEDS-ATTENTION 共用）。
+func (r *runner) renderPanel() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "面板（尝试 %d/%d，活格 %d，连续基础设施故障 %d）：\n",
+		r.queue.Attempts, r.cfg.MaxAttempts, r.queue.LiveCount(), r.consecutiveInfra)
+	for _, c := range r.queue.Cells {
+		note := c.Note
+		if len(note) > 80 {
+			note = note[:80]
+		}
+		fmt.Fprintf(&b, "- %s [%s] %s %s（重试 %d）\n", c.ID, c.Kind, c.Status, note, c.Retries)
+	}
+	return b.String()
+}
+
+// executeCell 跑一格，返回结论。giveup 文件在场即放弃（模型唯一的停下通道，
+// 只能让循环更早停——它改变不了任何通过判定）。
+func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) outcome {
+	giveupPath := filepath.Join(r.workdir, "GIVEUP-"+cell.ID+".md")
+	switch cell.Kind {
+	case "run":
+		pass, tail, logPath := RunRunCell(ctx, r.cfg, cell, r.queue.Attempts)
+		if pass {
+			return outcome{"pass", tail, logPath}
+		}
+		return outcome{"cell-red", tail, logPath}
+	case "agent", "refill":
+		normalEnd, tail, logPath := RunAgentCell(ctx, r.cfg, cell, r.queue.Attempts, lastFailNote(cell), selfExe)
+		if _, err := os.Stat(giveupPath); err == nil {
+			gv, _ := os.ReadFile(giveupPath)
+			return outcome{"giveup", "giveup file present: " + lastLines(string(gv), 3), logPath}
+		}
+		if !normalEnd {
+			return outcome{"infra", tail, logPath}
+		}
+		if cell.Verify == "" {
+			// refill 与未写验证的 agent 格：会话正常结束即视为过（refill 的真判据在下面）
+			return outcome{"pass", tail, logPath}
+		}
+		vpass, vtail := r.verifyOnly(cell)
+		if vpass {
+			return outcome{"pass", vtail, logPath}
+		}
+		return outcome{"cell-red", vtail, logPath}
+	default:
+		return outcome{"infra", "unknown cell kind " + cell.Kind, ""}
+	}
+}
+
+// verifyOnly 只跑验证命令（agent 格的完成判定）。
+func (r *runner) verifyOnly(cell *Cell) (bool, string) {
+	shell, err := ResolveShell(r.cfg.Shell)
+	if err != nil {
+		return false, "shell resolve: " + err.Error()
+	}
+	out, code, _, _ := RunViaShell(shell, cell.Verify, r.workdir, envSlice(r.cfg.Env), 300*time.Second)
+	tail := lastLines(string(out), 20)
+	if code != 0 {
+		return false, fmt.Sprintf("verify exit=%d\n%s", code, tail)
+	}
+	return true, tail
+}
+
+// lastFailNote 上次失败给进提示词的证据。
+func lastFailNote(cell *Cell) string {
+	if cell.Status == "red" && cell.Note != "" {
+		return cell.Note
+	}
+	return ""
+}
+
+// Run 是 run 子命令的入口：装载、锁、守护、主循环。
+func Run(ctx context.Context, cfgPath string) error {
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
+		return fmt.Errorf("workdir: %w", err)
+	}
+	queuePath := filepath.Join(cfg.Workdir, "queue.json")
+	var queue *Queue
+	if _, err := os.Stat(queuePath); err == nil {
+		// 坏文件在此处带行号原样返回（Review Focus 1）
+		queue, err = LoadQueue(queuePath)
+		if err != nil {
+			return err
+		}
+	} else {
+		queue = &Queue{}
+	}
+	// 上次异常退出留在 running 的格复位——半截产物由该格自己的重试或人处理
+	for _, c := range queue.Cells {
+		if c.Status == "running" {
+			c.Status = "pending"
+		}
+	}
+	r := &runner{cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
+		fmt.Printf(f+"\n", a...)
+	}}
+	release, err := AcquireLock(cfg.Workdir)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	// 机器守护：不通过就停，等的过程中读数留痕
+	if cfg.Admit != nil {
+		if err := WaitAdmit(ctx, *cfg.Admit, r.logf); err != nil {
+			r.needsAttention("machine-guard", "admit did not pass: "+err.Error())
+			return err
+		}
+	}
+	selfExe, _ := os.Executable()
+
+	for {
+		if reason := r.stopFilePresent(); reason != "" {
+			r.needsAttention(reason, "STOP 文件出现，负责人请求停止")
+			return nil
+		}
+		if ctx.Err() != nil {
+			return nil // 正常收摊：锁由 defer 释放，running 复位留给下次启动
+		}
+		if reason := r.budgetExceeded(); reason != "" {
+			r.needsAttention(reason, fmt.Sprintf("尝试已达上限 %d", r.cfg.MaxAttempts))
+			return nil
+		}
+		if r.needsRefill() {
+			if r.insertRefill(selfExe) {
+				r.saveQueue(queuePath)
+			}
+		}
+		cell := r.queue.Next()
+		if cell == nil {
+			r.needsAttention("queue-empty", "队列排空：全部完成或无可做格")
+			return nil
+		}
+		cell.Status = "running"
+		r.queue.Attempts++
+		r.saveQueue(queuePath)
+		r.logf("cell %s attempt %d: %s", cell.ID, r.queue.Attempts, cell.Title)
+
+		oc := r.executeCell(ctx, cell, selfExe)
+		if cell.Kind == "refill" && oc.kind == "pass" {
+			// refill 的真判据：补完之后活格过线；没过线=补不出来，不算红
+			if r.queue.LiveCount() < r.cfg.MinWindow {
+				oc = outcome{"pass", "refill-miss:无可补格", oc.logPath}
+				r.journal(cell, "refill-miss", "refill session ended, window still short")
+			}
+		}
+		stop := r.applyOutcome(cell, oc)
+		r.saveQueue(queuePath)
+		if stop != "" {
+			r.needsAttention(stop, "格子 "+cell.ID+" 的结论触发了停机规则")
+			return nil
+		}
+		if cell.Status == "done" {
+			if reason := r.runStopIf(cell); reason != "" {
+				r.needsAttention(reason, "stop_if 对格子 "+cell.ID+" 返回 0")
+				return nil
+			}
+		}
+	}
+}
+
+func (r *runner) saveQueue(path string) {
+	if err := r.queue.Save(path); err != nil && r.logf != nil {
+		r.logf("queue save failed: %v", err)
+	}
+}
