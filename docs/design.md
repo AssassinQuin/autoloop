@@ -104,10 +104,14 @@ autoloop/
 8. 放弃通道：短会话判断这一格做不了时，写 `workdir/GIVEUP-<格id>.md` 说明原因后退出。驱动器见到就把这一格标 `blocked` 并整条循环停止。这个通道只能让循环更早停，不能让任何一格通过。
 9. 验证通过则标 `done`，然后运行 `stop_if`（如有），退出码 0 即整条循环停止。
 10. 每次尝试写一行 `journal.jsonl`（含类别：通过、格子红、基础设施故障、放弃），并在标准输出打一行状态。
+11. 短会话的结果 JSON 带 `is_error:true`（会话级失败：模型自杀、配额断）按基础设施故障处理，不烧这一格的重试。
+12. 驱动器收到 SIGINT/SIGTERM：在跑的格子的整组子进程被杀掉（不留孤儿会话烧 token），格子退回 `pending`——不烧重试、不记结论，下次启动接续。
 
 「补格」任务的验证由驱动器内置（活格数达到 `min_window`）；补不出来不算红，记「无可补」后继续排空队列。
 
 **`run` 在前台运行。** 后台化是启动方的事：skill 用项目绑定文件里写的后台启动方式拉起驱动器。启动它的会话结束后驱动器是否存活，列在 Windows 验收里。
+
+**格子命令和短会话的工作目录是项目根**（配置文件 `autoloop.json` 所在目录）；`workdir` 只放驱动器自己的状态文件。
 
 **状态文件**（配置里的 `workdir` 下）
 
@@ -161,7 +165,7 @@ autoloop/
 - 直接启动目标程序，不经 PowerShell 包装；命令字符串作为单个参数交给 shell。
 - `claude` 按三种形态依次解析：原生 `claude.exe` 直接启动；npm 的 `claude.cmd` 垫片经 `cmd.exe /c` 启动；都没有再用 PATH 上的 `claude`。配置的 `agent.cmd` 可覆盖。`validate` 打印解析到的是哪一种。
 - 文件读写一律 UTF-8、LF。
-- `validate` 在目标机上一次查完：配置、`claude --version`、解析到的 shell、跑一次 `bash -c "echo ok"`、工作目录可写。这是 Windows 上的验收入口。
+- `validate` 在目标机上一次查完：配置、绑定文件可读、`agent.cmd` 真探一次 `--version`（`claude -p` 这类带参形式也兼容）、解析到的 shell、跑一次 `bash -c "echo ok"`、工作目录可写。这是 Windows 上的验收入口。
 
 ## 12. 已知限制与待负责人定的事
 
