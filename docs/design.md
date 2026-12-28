@@ -185,7 +185,7 @@ autoloop/
 
 1. 「活格少于 5 就拦停」改成「派一格补格任务、不拦停」。
 2. 权限模式由设计者按项目规则与目标选定并在报告里说明：`auto`（第 8 节）。
-3. 插件仓库 `autoloop`，位置 `~/code/personal/autoloop`，独立于本仓库；本文件建仓时随迁。
+3. 插件仓库 `autoloop`，独立本地仓库、独立远端，通用插件（不含任何具体项目的信息）；本文件建仓时随迁。
 4. 设计批准执行。旧机制（`.claude/skills/autonomous-mode`、`tools/league/taskpanel.py` 及其测试、机器上的 `.claude/settings.json` hook）在 Windows 验收通过前一律不动，通过后退役，删除前另列清单等确认。
 5. `max_attempts` 缺省 1000（按尝试计、重启续计；项目可在配置里改小）。
 6. 无人值守权限模式白名单固定为 `auto` / `acceptEdits` / `dontAsk` / `bypassPermissions`，本项目缺省用 `auto`；`validate` 对 `bypassPermissions` 出提醒不算失败。（5、6 为负责人 2026-12-28 会话内确认补记）
@@ -193,7 +193,7 @@ autoloop/
 8. 要有定期报告与通知：完成通知、进度报告、队列改动与复盘结论报告（第 16 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板；同日随第 15 节一并实现——复盘结论的报告通道就是它）
 9. 发版要有版本号、git 插件通道分发与更新、全平台免编译：单通道 = 插件仓库本身，bin/ 平台产物入库，版本只写 plugin.json（第 17 节）。（负责人 2026-12-28 拍板）
 10. 费用闸 `max_cost_usd`：队列累计成本触顶（美元）即停机，本格结论照常落盘、后续格不动，NEEDS-ATTENTION 记 `cost-cap`；0=关。（负责人 2026-12-28 晚批准——真实运行 token 分析后「优化 autoloop 流程」指令）
-11. 队列合并以盘为准删除：盘上消失的 id（`queue rm`）从内存移除，在跑格例外（save 时机 ≠ 被删）。（2026-12-28 hachat 实测暴露的复活 bug，随费用闸同批修复）
+11. 队列合并以盘为准删除：盘上消失的 id（`queue rm`）从内存移除，在跑格例外（save 时机 ≠ 被删）。（2026-12-28 真实项目循环实测暴露的复活 bug，随费用闸同批修复）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 
@@ -279,7 +279,7 @@ autoloop/
 
 **实现落点（2026-12-28，提前落地部分发版机制）**：marketplace source 自此指向 `./dist/autoloop`（build.sh 的干净组装：无 src/workdir/运行时状态，实测缓存 47M→18M）；版本号只写在 plugin.json，`claude plugin marketplace update` + `claude plugin update` 按版本号快照到 `~/.claude/plugins/cache/autoloop-local/autoloop/<版本>/`，重启会话生效。build.sh 的 bin/ 副本用「临时文件 + mv」原子换 inode——macOS 对运行中可执行文件原地覆写会污染签名校验，之后经该路径的新 exec 一律 SIGKILL（当日更新插件实测踩坑）。
 
-**项目隔离（负责人 2026-12-28 定稿「用户级别插件，项目级别任务，所有信息保存在自己项目目录中，不提交 git」）**：①插件装 user 级——技能入口处处可见，发不发车由各项目自己决定；②任务层全项目级：`autoloop.json`、绑定文件、workdir（queue/journal/logs/锁）、驱动器二进制副本（钉在项目内如 `private/autoloop/bin/`）一律放本项目目录，绑定文件禁止引用其他仓库的 dist 路径或裸 `autoloop`——当日已断开 hachat 对本仓库 dist 的两处跨仓库引用；③这些项目内信息不入库：workdir/私目录 gitignore（hachat `private/`、soloStone `/private` 已在），本仓库自己的 `autoloop.json` 亦入 ignore；不提交 git。
+**项目隔离（负责人 2026-12-28 定稿「用户级别插件，项目级别任务，所有信息保存在自己项目目录中，不提交 git」）**：①插件装 user 级——技能入口处处可见，发不发车由各项目自己决定；②任务层全项目级：`autoloop.json`、绑定文件、workdir（queue/journal/logs/锁）、驱动器二进制副本（钉在项目内如 `private/autoloop/bin/`）一律放本项目目录，绑定文件禁止引用其他仓库的 dist 路径或裸 `autoloop`——当日已断开各接入项目对本仓库 dist 的跨仓库引用；③这些项目内信息不入库：workdir 与各项目私目录（如 `private/`）由项目各自 gitignore，本仓库自己的 `autoloop.json` 亦入 ignore；不提交 git。
 
 ## 来源
 

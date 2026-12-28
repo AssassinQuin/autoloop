@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 仓库根 `~/code/personal/autoloop`，独立 git 仓库、独立远端，与 soloStone 无共通历史。
+- 仓库根 `<插件仓库根>`，独立 git 仓库、独立远端，与 来源项目 无共通历史。
 - 无 Python；无第三方 Go 依赖（`go.mod` 无 require 行）；注释中文；报错消息英文。
 - 所有文件读写 UTF-8、LF；驱动器写文件的进程内统一 `utf-8`。
 - 目标平台：windows/amd64、darwin/arm64、linux/amd64；`CGO_ENABLED=0`；二进制约 2 MB。
@@ -45,7 +45,7 @@
 - [ ] **Step 1: 落骨架文件**。`plugin.json`：`name: "autoloop"`、`description`、`version: "0.1.0"`、`author.name: <作者名，可省略>`。`marketplace.json`：`name: "autoloop-local"`、`plugins: [{name: "autoloop", source: "./", description}]`（本地目录 marketplace，source 指仓库根自身）。`src/main.go`：`switch os.Args[1]` 分发到空实现，每个返回「not implemented yet」。
 - [ ] **Step 2: 构建通过**。Run: `cd src && go build ./...`。Expected: 无输出（成功）。
 - [ ] **Step 3: build.sh**。内容：`set -euo pipefail`；`cd src`；三平台 `CGO_ENABLED=0 GOOS=… GOARCH=… go build -trimpath -ldflags='-s -w' -o ../dist/autoloop/bin/autoloop[.exe] .`；`cp -R` 根下 `.claude-plugin`、`skills`、`rules.md`、`README.md` 进 `dist/autoloop/`。Run: `bash scripts/build.sh && ls dist/autoloop/bin`。Expected: 三个二进制 + 清单文件齐。
-- [ ] **Step 4: 插件校验**。Run: `claude plugin validate ~/code/personal/autoloop && claude plugin validate ~/code/personal/autoloop/dist/autoloop`。Expected: 两处都 `Validation passed`（v2.1.289+ 支持同验 marketplace 与 plugin）。
+- [ ] **Step 4: 插件校验**。Run: `claude plugin validate <插件仓库根> && claude plugin validate <插件仓库根>/dist/autoloop`。Expected: 两处都 `Validation passed`（v2.1.289+ 支持同验 marketplace 与 plugin）。
 - [ ] **Step 5: Commit**（git init 已在 Task 0 前置脚本做：`git init -b main`）。
 
 ### Task 2: 配置加载与校验
@@ -196,23 +196,23 @@
 - Create: `rules.md`、`skills/autoloop/SKILL.md`、`docs/binding-template.md`
 
 **Interfaces:**
-- Produces: rules.md = 通用纪律全文（从 soloStone `.claude/skills/autonomous-mode/SKILL.md` 提炼通用层：闸门决定数字、红段自决三问、阶段闸四件套、发车自证、MCP-first、大读取派子代理、会话经济、工具化复盘；删掉全部 SoloStone 专属内容）；SKILL.md = spec 第 10 节的固定五步，front-matter description 纯触发词；binding-template.md = 绑定文件骨架（全绿定义/管线命令/路径口径/路线文件/后台启动方式/权限模式与工具清单六段）。
+- Produces: rules.md = 通用纪律全文（从 来源项目 `.claude/skills/autonomous-mode/SKILL.md` 提炼通用层：闸门决定数字、红段自决三问、阶段闸四件套、发车自证、MCP-first、大读取派子代理、会话经济、工具化复盘；删掉全部 来源项目 专属内容）；SKILL.md = spec 第 10 节的固定五步，front-matter description 纯触发词；binding-template.md = 绑定文件骨架（全绿定义/管线命令/路径口径/路线文件/后台启动方式/权限模式与工具清单六段）。
 - [ ] **Step 1: 写三份文档**。内容为叙述性文本（负责人已批的 spec 第 8/10 节 + 现有 skill 的通用层），不写代码。
-- [ ] **Step 2: 交叉检查**。SKILL.md 五步引用的命令名与 CLI 实际一致（validate/preflight/queue/run/status/stop 逐一 grep）；rules.md 无 SoloStone 字样（grep -i solostone 零命中）。
+- [ ] **Step 2: 交叉检查**。SKILL.md 五步引用的命令名与 CLI 实际一致（validate/preflight/queue/run/status/stop 逐一 grep）；rules.md 无 来源项目 字样（grep -i solostone 零命中）。
 - [ ] **Step 3: build + validate + 全量测试**。Run: `bash scripts/build.sh && claude plugin validate dist/autoloop && cd src && go test ./...`。Expected: 全绿。
 - [ ] **Step 4: Commit**。
 
 ### Task 11: 本仓库绑定 + 单独推远程
 
 **Files:**
-- Create: 插件仓库内无；soloStone 仓库内 `autoloop.json`（本仓库绑定，workdir 指 `private/autoloop/`）+ `private/autoloop/binding-solostone.md`（私有，不入库）——`autoloop.json` 里 `binding` 指向它
-- Modify: soloStone `docs/superpowers/specs/2026-12-28-autoloop-design.md`、`docs/superpowers/plans/2026-12-28-autoloop.md`（随迁标记）
+- Create: 插件仓库内无；来源项目 仓库内 `autoloop.json`（本仓库绑定，workdir 指 `private/autoloop/`）+ `private/autoloop/binding-<来源项目>.md`（私有，不入库）——`autoloop.json` 里 `binding` 指向它
+- Modify: 来源项目 `docs/superpowers/specs/2026-12-28-autoloop-design.md`、`docs/superpowers/plans/2026-12-28-autoloop.md`（随迁标记）
 
 - [ ] **Step 1: 设计与计划文档迁入插件仓库** `docs/`（拷贝，内容不变）。
 - [ ] **Step 2: 建远端并推送**（负责人已明确「单独推送远程」）。用 `gh repo create autoloop --private --source . --push`（私有仓库；建公开仓库属外发动作，默认私有，负责人要公开再改）。
 - [ ] **Step 3: 本仓库绑定落盘**（权限模式 `auto`，`agent.cmd` 用 `claude -p`；preflight 用本仓库「全绿」两条命令的容器版）。
-- [ ] **Step 4: 冒烟**。Run: `~/code/personal/autoloop/dist/autoloop/bin/autoloop validate -c autoloop.json`（soloStone 根）。Expected: 全过；Windows 侧验证留给负责人（spec 第 13 节）。
-- [ ] **Step 5: 两仓库各自 Commit**；soloStone 的提交信息注明插件仓库地址。
+- [ ] **Step 4: 冒烟**。Run: `<插件仓库根>/dist/autoloop/bin/autoloop validate -c autoloop.json`（来源项目 根）。Expected: 全过；Windows 侧验证留给负责人（spec 第 13 节）。
+- [ ] **Step 5: 两仓库各自 Commit**；来源项目 的提交信息注明插件仓库地址。
 
 ## 自审记录
 

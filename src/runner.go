@@ -596,7 +596,7 @@ func (r *runner) saveQueue(path string) error {
 // reloadMerged 从盘上重读队列并与内存合并：已有 id 以内存状态为准（status/retries 归驱动器），
 // 盘上多出来的 id（会话补的格）追加。Attempts 取两者较大值。
 // 盘上消失的 id（queue rm 等人为删除）以盘为准从内存移除——否则内存态会把已删格复活
-// （2026-12-28 hachat 实测：删 blocked 格后重读又被存回来）；在跑格例外：它不在盘上
+// （2026-12-28 真实项目循环实测：删 blocked 格后重读又被存回来）；在跑格例外：它不在盘上
 // 是 save 时机问题，不是被删。
 func (r *runner) reloadMerged(path, runningID string) error {
 	disk, err := LoadQueue(path)

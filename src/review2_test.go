@@ -195,7 +195,7 @@ func TestReloadMergedAddsForeignCellsAsPending(t *testing.T) {
 }
 
 // TestReloadMergedDeletion：盘上删掉的格以盘为准从内存移除（queue rm 的格曾被内存态复活，
-// 2026-12-28 hachat 实测）；在跑格例外——它不在盘上是 save 时机，不是被删。
+// 2026-12-28 真实项目循环实测）；在跑格例外——它不在盘上是 save 时机，不是被删。
 func TestReloadMergedDeletion(t *testing.T) {
 	r := testRunner(t)
 	r.queue.Cells = []*Cell{

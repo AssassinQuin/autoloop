@@ -32,7 +32,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **refill / retro（`runcell.go`）**：活格不足 `min_window` 派 refill 格（不拦停，§12 裁决 1）；每完成 `retro_every` 格插 retro 复盘格（§15，缺省关）。两者都不计入活格数。
 
-**通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。hachat 项目用它做系统通知 + 每事件点 git 自动推送（`notify.sh` 样板在其 `private/autoloop/`，不入库）。
+**通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。项目用它接系统通知、webhook 或每事件点的 git 自动同步（脚本放各项目 workdir，不入库）。
 
 **锁与停机**：`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。
 
@@ -42,7 +42,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 - `src/` 零第三方依赖（go.mod 无 require）；无 Python；目标 5 平台 `CGO_ENABLED=0`（windows/amd64、darwin、linux 各 amd64/arm64）。
 - 文件读写一律 UTF-8、LF；提示词永远走 stdin 不走 argv；注释中文、报错英文。
-- 注释与文档逐字遵守 `~/code/trains/edexteam/docs/代码注释规范.md`：WHY 不复述 WHAT、禁补丁式叙事与日期戳、测试注释三要素（测什么｜输入｜期望）。commit message 中文一句话，不放署名脚注。
+- 注释纪律：WHY 不复述 WHAT、禁补丁式叙事与日期戳（变更历史进 commit message）、测试注释三要素（测什么｜输入｜期望）。commit message 中文一句话，不放署名脚注。
 - `workdir/`、`autoloop.json`（根）、`dist/`、`bin/` 不入库。
 - **重建二进制用 `scripts/build.sh`，不要 `go build -o` 直覆 `dist/autoloop/bin/autoloop`**：构建脚本用临时文件 + `mv` 换 inode，因为驱动器可能正从这个路径跑着，原地覆写会被 macOS 签名校验 SIGKILL（2026-12-28 实测）。
 - 权限模式白名单 `auto/acceptEdits/dontAsk/bypassPermissions`，缺省 `auto`；`permission_mode` 缺失拒绝启动。
