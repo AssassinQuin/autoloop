@@ -1,4 +1,4 @@
-// 六个子命令的落地。validate 是目标机验收入口：
+// 子命令的落地。validate 是目标机验收入口：
 // 一条命令查完配置、claude、shell、workdir，任何一项坏都逐条列出。
 package main
 

@@ -86,7 +86,7 @@ autoloop/
 
 ## 7. 驱动器
 
-命令六个：`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省当前目录的 `autoloop.json`。
+命令七个：`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省当前目录的 `autoloop.json`。
 
 **`run` 的主循环**
 
