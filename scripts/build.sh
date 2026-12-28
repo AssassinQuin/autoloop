@@ -1,22 +1,39 @@
 #!/usr/bin/env bash
 # 一次构建三平台并组装 dist/autoloop 可安装插件目录。
+# bin/ 里放宿主对应的可执行文件（bin/autoloop + bin/autoloop.exe）；
+# 三平台原样产物另存 dist-bin/<goos>-<goarch>/，修「darwin/linux 同名互覆」的坑。
 set -euo pipefail
 cd "$(dirname "$0")/../src"
 
-mkdir -p ../dist/autoloop/bin
-for target in windows/amd64/autoloop.exe darwin/arm64/autoloop linux/amd64/autoloop; do
+mkdir -p ../dist/autoloop/bin ../dist/autoloop/dist-bin
+for target in windows/amd64 darwin/arm64 linux/amd64; do
   goos=${target%%/*}
-  rest=${target#*/}
-  goarch=${rest%%/*}
-  out=${rest#*/}
+  goarch=${target##*/}
+  name=autoloop
+  [ "$goos" = "windows" ] && name=autoloop.exe
+  dir="../dist/autoloop/dist-bin/$goos-$goarch"
+  mkdir -p "$dir"
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
-    go build -trimpath -ldflags='-s -w' -o "../dist/autoloop/bin/$out" .
-  echo "built $out"
+    go build -trimpath -ldflags='-s -w' -o "$dir/$name" .
+  echo "built $goos-$goarch"
 done
+
+# 宿主对应的二进制进 bin/
+host=autoloop
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) hostsrc="darwin-arm64" ;;
+  Darwin-x86_64) hostsrc="darwin-arm64" ;; # 无 x64 darwin 产物时退 arm64（Rosetta 可跑）
+  Linux-x86_64) hostsrc="linux-amd64" ;;
+  Linux-aarch64) hostsrc="linux-amd64" ;;
+  *) hostsrc="windows-amd64" ;;
+esac
+cp "../dist/autoloop/dist-bin/$hostsrc/autoloop" ../dist/autoloop/bin/autoloop
+cp "../dist/autoloop/dist-bin/windows-amd64/autoloop.exe" ../dist/autoloop/bin/autoloop.exe
+chmod +x ../dist/autoloop/bin/autoloop
 
 cd ..
 # 以下文件随任务逐步补齐，存在才拷
-for item in .claude-plugin skills rules.md README.md LICENSE; do
+for item in .claude-plugin skills rules.md README.md LICENSE docs; do
   if [ -e "$item" ]; then
     cp -R "$item" dist/autoloop/
   fi
