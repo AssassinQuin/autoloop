@@ -33,19 +33,23 @@ type AdmitCfg struct {
 
 // Config 是 autoloop.json 的解析结果。
 type Config struct {
-	Workdir     string
-	Binding     string
-	Shell       string
-	Root        string // 项目根 = 配置文件所在目录（绝对路径）；格子命令与会话的 cwd
-	Env         map[string]string
-	Agent       AgentCfg
-	Admit       *AdmitCfg
-	Preflight   []string
-	MinWindow   int
-	MaxAttempts int
-	MaxRetries  int
-	LessonsFile string // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
-	RulesFile   string // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
+	Workdir       string
+	Binding       string
+	Shell         string
+	Root          string // 项目根 = 配置文件所在目录（绝对路径）；格子命令与会话的 cwd
+	Env           map[string]string
+	Agent         AgentCfg
+	Admit         *AdmitCfg
+	Preflight     []string
+	MinWindow     int
+	MaxAttempts   int
+	MaxRetries    int
+	LessonsFile   string // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
+	RulesFile     string // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
+	RetroEvery    int    // 每完成 N 格插一格复盘（第 15 节）；0=关（缺省）。全部项目级配置，autoloop.json 里的键
+	MaxRetros     int    // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
+	Notify        string // 通知命令（第 16 节）；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
+	ReportMinutes int    // 定期进度报告墙钟间隔（分钟）；0=关
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -63,18 +67,22 @@ const (
 )
 
 type rawConfig struct {
-	Workdir     *string           `json:"workdir"`
-	Binding     *string           `json:"binding"`
-	Shell       *string           `json:"shell"`
-	Env         map[string]string `json:"env"`
-	Agent       *rawAgent         `json:"agent"`
-	Admit       *rawAdmit         `json:"admit"`
-	Preflight   []string          `json:"preflight"`
-	MinWindow   *int              `json:"min_window"`
-	MaxAttempts *int              `json:"max_attempts"`
-	MaxRetries  *int              `json:"max_retries"`
-	LessonsFile *string           `json:"lessons_file"`
-	RulesFile   *string           `json:"rules_file"`
+	Workdir       *string           `json:"workdir"`
+	Binding       *string           `json:"binding"`
+	Shell         *string           `json:"shell"`
+	Env           map[string]string `json:"env"`
+	Agent         *rawAgent         `json:"agent"`
+	Admit         *rawAdmit         `json:"admit"`
+	Preflight     []string          `json:"preflight"`
+	MinWindow     *int              `json:"min_window"`
+	MaxAttempts   *int              `json:"max_attempts"`
+	MaxRetries    *int              `json:"max_retries"`
+	LessonsFile   *string           `json:"lessons_file"`
+	RulesFile     *string           `json:"rules_file"`
+	RetroEvery    *int              `json:"retro_every"`
+	MaxRetros     *int              `json:"max_retros"`
+	Notify        *string           `json:"notify"`
+	ReportMinutes *int              `json:"report_minutes"`
 }
 
 type rawAgent struct {
@@ -117,6 +125,7 @@ func LoadConfig(path string) (Config, error) {
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
+		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true,
 	}
 	for k := range keys {
 		if !known[k] {
@@ -198,6 +207,31 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if raw.RulesFile != nil {
 		cfg.RulesFile = *raw.RulesFile
+	}
+	// 复盘与通知（第 15/16 节）：0 值即关，只拦负数
+	if raw.RetroEvery != nil {
+		if *raw.RetroEvery < 0 {
+			errs = append(errs, fmt.Sprintf("retro_every: must be >= 0, got %d", *raw.RetroEvery))
+		} else {
+			cfg.RetroEvery = *raw.RetroEvery
+		}
+	}
+	if raw.MaxRetros != nil {
+		if *raw.MaxRetros < 0 {
+			errs = append(errs, fmt.Sprintf("max_retros: must be >= 0, got %d", *raw.MaxRetros))
+		} else {
+			cfg.MaxRetros = *raw.MaxRetros
+		}
+	}
+	if raw.Notify != nil {
+		cfg.Notify = *raw.Notify // 空串与缺席同义：通知关
+	}
+	if raw.ReportMinutes != nil {
+		if *raw.ReportMinutes < 0 {
+			errs = append(errs, fmt.Sprintf("report_minutes: must be >= 0, got %d", *raw.ReportMinutes))
+		} else {
+			cfg.ReportMinutes = *raw.ReportMinutes
+		}
 	}
 
 	if raw.Agent == nil {

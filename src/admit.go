@@ -20,7 +20,13 @@ const attemptHardCap = 60 * time.Second
 // WaitAdmit 阻塞直到放行（nil）或超时（errAdmitTimeout）。
 // 外层 ctx 取消同样以 errAdmitTimeout 返回——调用方把它当「不放行」。
 // logf 收到每次失败后的读数行，形如 admit waiting (12/1800s)。
-func WaitAdmit(ctx context.Context, cfg AdmitCfg, logf func(string, ...any)) error {
+// onRound 可变参：等待的每一轮（含 sleep 后的下一轮前）回调一次，供定期报告借道检查
+// （第 16 节）；不传则行为与从前逐字一致。
+func WaitAdmit(ctx context.Context, cfg AdmitCfg, logf func(string, ...any), onRound ...func()) error {
+	var round func()
+	if len(onRound) > 0 {
+		round = onRound[0]
+	}
 	start := time.Now()
 	for {
 		attemptCtx, cancel := context.WithTimeout(ctx, attemptHardCap)
@@ -40,6 +46,9 @@ func WaitAdmit(ctx context.Context, cfg AdmitCfg, logf func(string, ...any)) err
 		case <-ctx.Done():
 			return errAdmitTimeout
 		case <-time.After(time.Duration(cfg.IntervalSec) * time.Second):
+		}
+		if round != nil {
+			round()
 		}
 	}
 }

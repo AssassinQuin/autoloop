@@ -19,15 +19,22 @@ func PromptPrefix(rules, binding string) string {
 // lessons 非空时插在 binding 之后、本格任务之前（踩坑回灌段）；空则整段缺席。
 // lastFail 非空时进末段（上次失败的验证尾部与日志尾），空则整段缺席。
 func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFail string, selfExe string, giveupPath string) string {
+	// 复盘格两处不同（第 15 节）：无验证命令（会话正常结束即过）；无放弃通道
+	//（「现状不改」是合法结论，GIVEUP 文件对它不生效）
+	verifyLine := "- 验证命令：" + cell.Verify
+	giveupLine := fmt.Sprintf("\n- 放弃通道：这一格确实做不了时，把原因写进 %s 然后退出——循环会停下等人，不要硬耗。", giveupPath)
+	if cell.Kind == "retro" {
+		verifyLine = "- 验证命令：无（复盘会话正常结束即过）"
+		giveupLine = ""
+	}
 	task := fmt.Sprintf(`## 本格任务
 
 - 编号：%s
 - 标题：%s
 - 说明：%s
-- 验证命令：%s
+%s
 - 第 %d 次尝试
-- 驱动器可执行文件：%s
-- 放弃通道：这一格确实做不了时，把原因写进 %s 然后退出——循环会停下等人，不要硬耗。`, cell.ID, cell.Title, cell.Brief, cell.Verify, attempt, selfExe, giveupPath)
+- 驱动器可执行文件：%s%s`, cell.ID, cell.Title, cell.Brief, verifyLine, attempt, selfExe, giveupLine)
 	if cell.StopIf != "" {
 		task += "\n- 停机检查（做完后驱动器自己跑）：" + cell.StopIf
 	}

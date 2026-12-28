@@ -209,6 +209,10 @@ func cmdQueue(args []string) error {
 		}
 		for i, c := range q.Cells {
 			if c.ID == args[1] {
+				// 只放行 pending（第 15 节复盘的删格权限按此收口：done/running/red/blocked 删不掉）
+				if c.Status != "pending" {
+					return fmt.Errorf("queue rm: cell %s is %s, only pending cells can be removed", args[1], c.Status)
+				}
 				q.Cells = append(q.Cells[:i], q.Cells[i+1:]...)
 				return q.Save(queuePath)
 			}
@@ -296,6 +300,20 @@ func cmdStatus(args []string) error {
 		fmt.Printf("机器守护：%s（间隔 %ds，最长等 %ds）\n", cfg.Admit.Cmd, cfg.Admit.IntervalSec, cfg.Admit.MaxWaitSec)
 	} else {
 		fmt.Println("机器守护：关")
+	}
+	if cfg.Notify != "" {
+		if cfg.ReportMinutes > 0 {
+			fmt.Printf("通知：%s（定期报告每 %d 分钟）\n", cfg.Notify, cfg.ReportMinutes)
+		} else {
+			fmt.Printf("通知：%s\n", cfg.Notify)
+		}
+	} else {
+		fmt.Println("通知：关")
+	}
+	if cfg.RetroEvery > 0 {
+		fmt.Printf("复盘：每 %d 格一次（上限 %d，已插 %d）\n", cfg.RetroEvery, cfg.MaxRetros, q.Retros)
+	} else {
+		fmt.Println("复盘：关")
 	}
 	if _, err := os.Stat(filepath.Join(cfg.Workdir, "NEEDS-ATTENTION.md")); err == nil {
 		fmt.Println("⚠ 存在 NEEDS-ATTENTION.md——先读它")

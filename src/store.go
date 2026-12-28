@@ -42,6 +42,7 @@ type Cell struct {
 type Queue struct {
 	Cells        []*Cell `json:"cells"`
 	Attempts     int     `json:"attempts"`
+	Retros       int     `json:"retros,omitempty"` // 已插入的复盘格总数（跨重启续计，max_retros 闸）
 	CostUSD      float64 `json:"cost_usd,omitempty"`
 	InputTokens  int64   `json:"input_tokens,omitempty"`
 	OutputTokens int64   `json:"output_tokens,omitempty"`
@@ -116,8 +117,8 @@ func LoadQueue(path string) (*Queue, error) {
 			if c.Verify == "" {
 				probs = append(probs, fmt.Sprintf("cell %s: run cell needs verify", c.ID))
 			}
-		case "agent", "refill":
-			// refill 的判据在驱动器（活格过线），验证命令可空
+		case "agent", "refill", "retro":
+			// refill 的判据在驱动器（活格过线）；retro 的判据是会话正常结束（第 15 节）——验证命令都可空
 		default:
 			probs = append(probs, fmt.Sprintf("cell %s: unknown kind %q", c.ID, c.Kind))
 		}
