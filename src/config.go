@@ -32,13 +32,6 @@ type AdmitCfg struct {
 	MaxWaitSec  int    `json:"max_wait_sec"`
 }
 
-// TeamCfg 是角色模型分层：规划角色（refill/plan/retro）与执行角色（run/agent）。
-// 两键独立可选，空=该角色回落 agent.model 口径；模型名不硬编码，选型是配置的事。
-type TeamCfg struct {
-	PlannerModel string `json:"planner_model"`
-	WorkerModel  string `json:"worker_model"`
-}
-
 // Config 是 autoloop.json 的解析结果。
 type Config struct {
 	Workdir       string
@@ -59,8 +52,7 @@ type Config struct {
 	Notify        string               // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
 	ReportMinutes int                  // 定期进度报告墙钟间隔（分钟）；0=关
 	MaxCostUSD    float64              // 费用闸：队列累计成本触顶（美元）即停机；0=关
-	Team          TeamCfg              // 角色模型分层；两键皆空=团队分层关
-	Agents        map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖
+	Agents        map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖，模型分层也归这里
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -95,13 +87,7 @@ type rawConfig struct {
 	Notify        *string              `json:"notify"`
 	ReportMinutes *int                 `json:"report_minutes"`
 	MaxCostUSD    *float64             `json:"max_cost_usd"`
-	Team          *rawTeam             `json:"team"`
 	Agents        map[string]*rawAgent `json:"agents"` // 角色注册表：角色名 → agent 段的稀疏覆盖
-}
-
-type rawTeam struct {
-	PlannerModel *string `json:"planner_model"`
-	WorkerModel  *string `json:"worker_model"`
 }
 
 type rawAgent struct {
@@ -154,7 +140,7 @@ func LoadConfig(path string) (Config, error) {
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
 		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true,
-		"team": true, "agents": true,
+		"agents": true,
 	}
 	for k := range keys {
 		if !known[k] {
@@ -177,9 +163,6 @@ func LoadConfig(path string) (Config, error) {
 		{"agent", keys["agent"], globalAgentKnown},
 		{"admit", keys["admit"], map[string]bool{
 			"cmd": true, "interval_sec": true, "max_wait_sec": true,
-		}},
-		{"team", keys["team"], map[string]bool{
-			"planner_model": true, "worker_model": true,
 		}},
 	}
 	for _, n := range nested {
@@ -284,14 +267,6 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Sprintf("max_cost_usd: must be >= 0, got %g", *raw.MaxCostUSD))
 		} else {
 			cfg.MaxCostUSD = *raw.MaxCostUSD
-		}
-	}
-	if raw.Team != nil {
-		if raw.Team.PlannerModel != nil {
-			cfg.Team.PlannerModel = *raw.Team.PlannerModel
-		}
-		if raw.Team.WorkerModel != nil {
-			cfg.Team.WorkerModel = *raw.Team.WorkerModel
 		}
 	}
 	cfg.Agents = raw.Agents

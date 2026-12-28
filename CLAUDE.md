@@ -30,7 +30,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **queue.json 是唯一状态源**：`status/retries/history` 只有驱动器写；`queue` 子命令无状态入口。驱动器保存前全格重读合并，所以运行中 `queue add/rm` 是安全的。
 
-**refill / retro / plan（`runcell.go`）**：活格不足 `min_window` 派 refill 格（不拦停，§12 裁决 1）；每完成 `retro_every` 格插 retro 复盘格（§15，缺省关）；带 `decompose` 标记的格轮到前插 plan 拆解格（§18，拆成带各自验证的子格或原格照跑）。三者都不计入活格数，插入时写 `team.planner_model`；执行格缺省模型选型 逐格 `model` > `team.worker_model` > `agent.model`（`agent.go`）。
+**refill / retro / plan（`runcell.go`）**：活格不足 `min_window` 派 refill 格（不拦停，§12 裁决 1）；每完成 `retro_every` 格插 retro 复盘格（§15，缺省关）；带 `decompose` 标记的格轮到前插 plan 拆解格（§18，拆成带各自验证的子格或原格照跑）。三者都不计入活格数。模型分层配在 `agents` 注册表内置角色（§12 裁决 19，`team` 段已退役）：选型链 逐格 `model` > 角色 `agents[角色].model` > `agent.model`（`agent.go` 发车时解析）。
 
 **agent 角色注册表（§19）**：`agents` 段角色名 → `agent` 段稀疏覆盖 + 可选 `rules_file` 角色专用纪律册。格子 `agent` 字段（`--agent`）指定角色，未写按 kind 缺省（run/agent→worker，refill/retro/plan→planner）；生效参数 = agent 底座 + 角色覆盖（`effectiveAgent`/`resolveRulesPath`，`agent.go`）。未知角色 Run 启动与 queue add 双侧拦截。
 

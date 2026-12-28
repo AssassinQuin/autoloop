@@ -18,6 +18,13 @@ var bindingTemplatePath = func(selfExe string) string {
 	return filepath.Join(filepath.Dir(selfExe), "..", "docs", "binding-template.md")
 }
 
+// agentTemplateDir 插件自带的子 agent 种子模板目录：bin/autoloop → ../templates/agents/。
+// 文件即注册表的数据源：模板里 __STACK__/__TEST_CMD__ 占位由 init 按项目栈替换。
+// 函数变量：测试注入临时目录。
+var agentTemplateDir = func(selfExe string) string {
+	return filepath.Join(filepath.Dir(selfExe), "..", "templates", "agents")
+}
+
 func cmdInit(args []string) error {
 	cfgAbs, err := filepath.Abs(cfgPath)
 	if err != nil {
@@ -85,7 +92,7 @@ func cmdInit(args []string) error {
 	// —— 项目级子 agent：扫描技术栈，生成最小会话内帮手 ——
 	stacks := scanStacks(root)
 	agentDir := filepath.Join(root, ".claude", "agents")
-	generated, skipped, err := writeProjectAgents(agentDir, stacks)
+	generated, skipped, err := writeProjectAgents(selfExe, agentDir, stacks)
 	if err != nil {
 		return err
 	}
@@ -102,7 +109,7 @@ func cmdInit(args []string) error {
 	fmt.Fprintf(&b, "  项目子 agent（.claude/agents 即注册表，格子会话经 Agent 工具派发；增删改文件即注册，能力归项目装配）：%s\n", agentGenSummary(generated, skipped))
 	b.WriteString("下一步（都由项目自己定，init 不预设）：\n")
 	b.WriteString("  1. 填绑定文件的排产路线（全绿定义 + 任务来源 + 后台启动方式）\n")
-	b.WriteString("  2. agent.model 选执行模型；team/agents 按需配规划/代码/文档等角色与各自纪律册\n")
+	b.WriteString("  2. agent.model 选执行模型；agents 注册表按需配规划/执行分层（内置 worker/planner 角色各给 model 即分层）与角色纪律册\n")
 	b.WriteString("  3. autoloop -c autoloop.json validate  →  按绑定发车\n")
 	fmt.Print(b.String())
 	return nil
@@ -152,9 +159,8 @@ var projectAgentSpecs = []projectAgentSpec{
 	{role: "reviewer", desc: "审查改动正确性与惯例一致性", discipline: "只报告可验证的问题，给文件与行号；不直接改代码。"},
 }
 
-// projectAgentBody 生成一个项目级子 agent 的正文：frontmatter + 最小纪律。
-// name 已带 autoloop- 前缀；描述声明仅供 autoloop 循环派发，普通会话不自动触发。
-// 不写 tools 白名单：机器上的 MCP 工具与 skill 默认全可用，项目按需自行限定。
+// projectAgentBody 种子模板缺席时的兜底正文（正式内容在 templates/agents/）。
+// name 已带 autoloop- 前缀；不写 tools 白名单，能力装配归项目改文件。
 func projectAgentBody(spec projectAgentSpec, stack string) string {
 	testCmd, ok := stackTestCmd[stack]
 	if !ok {
@@ -174,9 +180,28 @@ func projectAgentBody(spec projectAgentSpec, stack string) string {
 	return b.String()
 }
 
+// projectAgentContent 种子内容：优先插件模板（数据，项目改模板即改种子），
+// 缺席回落内置正文。__STACK__/__TEST_CMD__ 按项目栈替换。
+func projectAgentContent(selfExe string, spec projectAgentSpec, stack string) (string, error) {
+	path := filepath.Join(agentTemplateDir(selfExe), "autoloop-"+spec.role+".md")
+	data, err := os.ReadFile(path)
+	body := projectAgentBody(spec, stack)
+	if err == nil {
+		body = string(data)
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	testCmd, ok := stackTestCmd[stack]
+	if !ok {
+		testCmd = "按项目惯例跑测试"
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(body, "__STACK__", stack), "__TEST_CMD__", testCmd), nil
+}
+
 // writeProjectAgents 把最小子 agent 写进 .claude/agents：已有文件一律跳过
-// （init 不覆盖项目已有配置）。返回生成与跳过的名字。
-func writeProjectAgents(agentDir string, stacks []string) (generated, skipped []string, err error) {
+// （init 不覆盖项目已有配置）。内容来自插件模板（projectAgentContent）。
+// selfExe 供模板定位；返回生成与跳过的名字。
+func writeProjectAgents(selfExe, agentDir string, stacks []string) (generated, skipped []string, err error) {
 	if len(stacks) == 0 {
 		return nil, nil, nil
 	}
@@ -193,7 +218,11 @@ func writeProjectAgents(agentDir string, stacks []string) (generated, skipped []
 			skipped = append(skipped, name)
 			continue
 		}
-		if err := os.WriteFile(path, []byte(projectAgentBody(spec, stack)), 0o644); err != nil {
+		content, err := projectAgentContent(selfExe, spec, stack)
+		if err != nil {
+			return generated, skipped, err
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			return generated, skipped, err
 		}
 		generated = append(generated, name)

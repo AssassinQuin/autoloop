@@ -1,4 +1,4 @@
-// 团队模型分层（design §18）与拆解格 plan 的测试。
+// 模型分层走 agents 注册表内置角色（design §18/§19）与拆解格 plan 的测试。
 package main
 
 import (
@@ -9,73 +9,52 @@ import (
 	"testing"
 )
 
-// —— team 配置 ——
+// —— 模型分层（内置角色） ——
 
-func TestConfigTeamSection(t *testing.T) {
+func TestConfigTeamSectionRetired(t *testing.T) {
+	// team 段退役：模型分层收敛进 agents 注册表内置角色，写 team 直接报未知键
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "autoloop.json")
 	body := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"x","permission_mode":"auto"},
-		"team":{"planner_model":"opus-x","worker_model":"haiku-x"}}`, dir)
+		"team":{"planner_model":"opus-x"}}`, dir)
 	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfig(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Team.PlannerModel != "opus-x" || cfg.Team.WorkerModel != "haiku-x" {
-		t.Fatalf("team models not parsed: %+v", cfg.Team)
-	}
-	// 拼错的嵌套键逐条报
-	body = fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"x","permission_mode":"auto"},
-		"team":{"planner_modle":"x"}}`, dir)
-	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = LoadConfig(cfgPath); err == nil || !strings.Contains(err.Error(), "planner_modle") {
-		t.Fatalf("typo'd team key must be reported: %v", err)
-	}
-	// team 缺席=关
-	body = fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"x","permission_mode":"auto"}}`, dir)
-	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if cfg, err = LoadConfig(cfgPath); err != nil || cfg.Team.PlannerModel != "" || cfg.Team.WorkerModel != "" {
-		t.Fatalf("absent team must be empty: %+v err=%v", cfg.Team, err)
+	if _, err := LoadConfig(cfgPath); err == nil || !strings.Contains(err.Error(), "unknown key") {
+		t.Fatalf("retired team key must be rejected: %v", err)
 	}
 }
 
-// —— 模型分层选型 ——
-
-func TestWorkerModelFallsBack(t *testing.T) {
-	// 执行格：cell.Model > worker_model > agent.model；规划格插入时写 planner_model
+func TestPlannerWorkerModelsViaRoles(t *testing.T) {
+	// 分层=内置角色覆盖：agents.planner.model 给规划格（refill/retro/plan 按 kind
+	// 缺省落到 planner 角色），agents.worker.model 给执行格；插入时不写 model 字段，
+	// 选型推迟到发车（cell.Model > 角色覆盖 > agent.model）
 	r := testRunner(t)
-	r.cfg.Team = TeamCfg{PlannerModel: "planner-x", WorkerModel: "worker-x"}
-	if got := r.insertRefill("/abs/autoloop"); !got {
+	plannerM, workerM := "planner-x", "worker-x"
+	r.cfg.Agents = map[string]*rawAgent{
+		"planner": {Model: &plannerM},
+		"worker":  {Model: &workerM},
+	}
+	if !r.insertRefill("/abs/autoloop") {
 		t.Fatal("refill should insert")
 	}
 	refill := r.queue.Cells[len(r.queue.Cells)-1]
-	if refill.Model != "planner-x" {
-		t.Fatalf("refill must carry planner model: %q", refill.Model)
+	if refill.Model != "" {
+		t.Fatalf("inserted cells must not carry a model; resolution happens at spawn: %q", refill.Model)
 	}
-	r.completions++
-	r.retroArmed = true
-	r.cfg.RetroEvery = 1
-	r.cfg.MinWindow = 1
-	if !r.insertRetro("/abs/autoloop") {
-		t.Fatal("retro should insert")
+	if got := effectiveAgent(r.cfg, refill).Model; got != "planner-x" {
+		t.Fatalf("refill must resolve planner role model at spawn: %q", got)
 	}
-	retro := r.queue.Cells[len(r.queue.Cells)-1]
-	if retro.Model != "planner-x" {
-		t.Fatalf("retro must carry planner model: %q", retro.Model)
+	run := &Cell{ID: "c1", Kind: "run", Cmd: "x", Verify: "true", Status: "pending"}
+	if got := effectiveAgent(r.cfg, run).Model; got != "worker-x" {
+		t.Fatalf("run cell must resolve worker role model at spawn: %q", got)
 	}
 }
 
 // —— 拆解格 ——
 
 func TestPlanTargetAndInsert(t *testing.T) {
-	r := testRunner(t) // MinWindow=5；配好 planner 模型
-	r.cfg.Team = TeamCfg{PlannerModel: "planner-x"}
+	r := testRunner(t) // MinWindow=5
 	target := &Cell{ID: "big", Kind: "run", Cmd: "x", Verify: "true", Decompose: true, Status: "pending"}
 	r.queue.Cells = []*Cell{target, {ID: "c2", Kind: "run", Cmd: "x", Verify: "true", Status: "pending"}}
 
@@ -83,7 +62,7 @@ func TestPlanTargetAndInsert(t *testing.T) {
 		t.Fatal("decompose-marked pending cell should get a plan cell")
 	}
 	plan := r.queue.Cells[0]
-	if plan.Kind != "plan" || plan.PlanFor != "big" || plan.Model != "planner-x" {
+	if plan.Kind != "plan" || plan.PlanFor != "big" || plan.Model != "" {
 		t.Fatalf("plan cell shape wrong: %+v", plan)
 	}
 	if !strings.Contains(plan.Brief, "big-p1") || !strings.Contains(plan.Brief, "/abs/autoloop") {

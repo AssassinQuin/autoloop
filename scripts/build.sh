@@ -39,7 +39,7 @@ cp "../dist/autoloop/dist-bin/windows-amd64/autoloop.exe" ../dist/autoloop/bin/a
 
 cd ..
 # 以下文件随任务逐步补齐，存在才拷
-for item in .claude-plugin skills rules.md README.md LICENSE docs; do
+for item in .claude-plugin skills rules.md README.md LICENSE docs templates; do
   if [ -e "$item" ]; then
     cp -R "$item" dist/autoloop/
   fi

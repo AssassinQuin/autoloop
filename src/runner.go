@@ -228,7 +228,7 @@ func (r *runner) insertRefill(selfExe string) bool {
 用 %s -c %s queue add --kind run|agent --cmd <命令> --verify <验证> --title <标题> [--brief <说明>] <id> 逐格加入队列（-c 给绝对路径：你的 cwd 是项目根）。
 补不出可补的格时走放弃通道（写明「无可补」），不要硬凑。`, r.cfg.MinWindow, selfExe, r.cfgAbsPath)
 	r.queue.Cells = append(r.queue.Cells, &Cell{ID: id, Kind: "refill", Title: "补格",
-		Brief: brief, Status: "pending", Model: r.cfg.Team.PlannerModel})
+		Brief: brief, Status: "pending"})
 	return true
 }
 
@@ -284,7 +284,7 @@ func (r *runner) insertRetro(selfExe string) bool {
 		r.queue.Retros+1, remaining, r.cfg.Binding, selfExe, r.cfgAbsPath,
 		r.renderPanel(), r.journalTail(40), selfExe, r.cfgAbsPath, selfExe, r.cfgAbsPath)
 	r.queue.Cells = append(r.queue.Cells, &Cell{ID: id, Kind: "retro", Title: "复盘",
-		Brief: brief, Status: "pending", Model: r.cfg.Team.PlannerModel})
+		Brief: brief, Status: "pending"})
 	r.queue.Retros++
 	r.retroArmed = false
 	return true
@@ -356,7 +356,7 @@ func (r *runner) insertPlan(selfExe string) bool {
 		target.ID, target.ID, target.Title, target.Brief, target.Verify,
 		target.ID, target.ID, selfExe, r.cfgAbsPath, selfExe, r.cfgAbsPath, target.ID, r.cfg.Binding)
 	plan := &Cell{ID: planID, Kind: "plan", Title: "拆解 " + target.ID,
-		Brief: brief, PlanFor: target.ID, Status: "pending", Model: r.cfg.Team.PlannerModel}
+		Brief: brief, PlanFor: target.ID, Status: "pending"}
 	r.queue.Cells = append(r.queue.Cells[:i], append([]*Cell{plan}, r.queue.Cells[i:]...)...)
 	return true
 }

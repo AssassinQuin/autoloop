@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -232,7 +233,7 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 	title := fs.String("title", "", "标题")
 	timeout := fs.Int("timeout", 0, "超时秒数，0 取类缺省")
 	stopIf := fs.String("stop-if", "", "做完后的停机检查命令")
-	model := fs.String("model", "", "本格模型覆盖（缺省按角色分层：worker_model/agent.model，都空不传）")
+	model := fs.String("model", "", "本格模型覆盖（缺省 角色model > agent.model，都空不传）")
 	decompose := fs.Bool("decompose", false, "大任务标记：轮到执行前先派拆解会话（仅 run/agent）")
 	agentRole := fs.String("agent", "", "角色名（agents 注册表或内置 worker/planner）；空=按 kind 缺省")
 	if err := fs.Parse(argv); err != nil {
@@ -319,8 +320,13 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Println("通知：关")
 	}
-	if cfg.Team.PlannerModel != "" || cfg.Team.WorkerModel != "" {
-		fmt.Printf("团队：规划 %s / 执行 %s\n", cfg.Team.PlannerModel, cfg.Team.WorkerModel)
+	if len(cfg.Agents) > 0 {
+		roles := make([]string, 0, len(cfg.Agents))
+		for role := range cfg.Agents {
+			roles = append(roles, role)
+		}
+		sort.Strings(roles)
+		fmt.Printf("自定义角色（agents 注册表，另有内置 worker/planner）：%s\n", strings.Join(roles, ", "))
 	}
 	if cfg.RetroEvery > 0 {
 		fmt.Printf("复盘：每 %d 格一次（上限 %d，已插 %d）\n", cfg.RetroEvery, cfg.MaxRetros, q.Retros)

@@ -119,13 +119,10 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if len(eff.DisallowedTools) > 0 {
 		cmd += " --disallowedTools " + strings.Join(eff.DisallowedTools, ",")
 	}
-	// 模型选型：cell.Model 逐格覆盖；角色覆盖次之；执行格缺省走 team.worker_model
-	//（团队分层），再回落 agent.model；都空则不传。模型名不硬编码——选型是配置的事
+	// 模型选型：cell.Model 逐格覆盖；角色覆盖次之（含内置 worker/planner 分层，
+	// 配在 agents 注册表里）；最后回落 agent.model；都空则不传。模型名不硬编码
 	if model := cell.Model; model == "" {
 		model = eff.Model
-		if model == "" && roleFor(cell) == "worker" {
-			model = cfg.Team.WorkerModel
-		}
 		if model == "" {
 			model = cfg.Agent.Model
 		}

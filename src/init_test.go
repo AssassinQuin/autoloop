@@ -109,3 +109,46 @@ func TestInitGeneratesProjectAgents(t *testing.T) {
 		t.Fatalf("generated agent must hand capability wiring to the project, got:\n%s", newCoder)
 	}
 }
+
+// 测什么：种子内容优先取插件模板并替换栈占位（数据源外置，改模板即改种子）。
+// 输入：注入的临时模板目录，coder 模板带 __STACK__/__TEST_CMD__ 与自定义标记。
+// 期望：生成文件含替换后的栈标签、栈测试命令与模板自定义标记，无残留占位。
+func TestInitAgentTemplatesTakePrecedence(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "autoloop.json")
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.22\n"), 0o644)
+
+	tplDir := filepath.Join(dir, "docs")
+	os.MkdirAll(tplDir, 0o755)
+	os.WriteFile(filepath.Join(tplDir, "binding-template.md"), []byte("# 模板"), 0o644)
+	savedTpl := bindingTemplatePath
+	bindingTemplatePath = func(string) string { return filepath.Join(tplDir, "binding-template.md") }
+	defer func() { bindingTemplatePath = savedTpl }()
+	agentDir := filepath.Join(dir, "tpl", "agents")
+	os.MkdirAll(agentDir, 0o755)
+	os.WriteFile(filepath.Join(agentDir, "autoloop-coder.md"),
+		[]byte("---\nname: autoloop-coder\n---\n自定义种子 __STACK__ @ __TEST_CMD__\n"), 0o644)
+	os.WriteFile(filepath.Join(agentDir, "autoloop-reviewer.md"),
+		[]byte("---\nname: autoloop-reviewer\n---\n自定义审查种子\n"), 0o644)
+	savedAgentDir := agentTemplateDir
+	agentTemplateDir = func(string) string { return agentDir }
+	defer func() { agentTemplateDir = savedAgentDir }()
+	savedCfg := cfgPath
+	cfgPath = cfgFile
+	defer func() { cfgPath = savedCfg }()
+
+	if err := cmdInit(nil); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".claude", "agents", "autoloop-coder.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if !strings.Contains(got, "自定义种子 go @ cd <module> && go test ./...") {
+		t.Fatalf("template markers must be substituted with stack data, got:\n%s", got)
+	}
+	if strings.Contains(got, "__STACK__") || strings.Contains(got, "__TEST_CMD__") {
+		t.Fatalf("placeholders must not survive substitution, got:\n%s", got)
+	}
+}
