@@ -139,23 +139,25 @@ var stackTestCmd = map[string]string{
 
 // projectAgentBody 生成一个项目级子 agent 的正文：frontmatter + 最小纪律。
 // 最小 = 名字、一句职责、测试命令、勿越权；角色细则归项目自己改。
+// name 已带 autoloop- 前缀；描述声明仅供 autoloop 循环派发，普通会话不自动触发。
 func projectAgentBody(name, stack string) string {
 	testCmd, ok := stackTestCmd[stack]
 	if !ok {
 		testCmd = "按项目惯例跑测试"
 	}
+	role := strings.TrimPrefix(name, "autoloop-")
 	desc := "实现最小可测改动"
-	if name == "reviewer" {
+	if role == "reviewer" {
 		desc = "审查改动正确性与惯例一致性"
 	}
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "name: %s\n", name)
-	fmt.Fprintf(&b, "description: %s（%s 项目）\n", desc, stack)
+	fmt.Fprintf(&b, "description: %s（%s 项目）。仅供 autoloop 循环的格子会话派发，普通会话勿自动调用。\n", desc, stack)
 	b.WriteString("---\n\n")
-	fmt.Fprintf(&b, "你是本项目的 %s 子 agent，由主会话或格子会话派发。\n\n", name)
+	fmt.Fprintf(&b, "你是 autoloop 循环为本项目准备的 %s 子 agent，由格子会话派发；普通会话不要主动用。\n\n", role)
 	b.WriteString("- 先读任务与相关代码再动手；改动最小化，不顺手重构。\n")
-	if name == "coder" {
+	if role == "coder" {
 		fmt.Fprintf(&b, "- 单元测试是第一交付物：先写失败测试，再实现到 %s 通过。\n", testCmd)
 	} else {
 		b.WriteString("- 只报告可验证的问题，给文件与行号；不直接改代码。\n")
@@ -174,7 +176,9 @@ func writeProjectAgents(agentDir string, stacks []string) (generated, skipped []
 		return nil, nil, err
 	}
 	stack := stacks[0]
-	for _, name := range []string{"coder", "reviewer"} {
+	// autoloop- 前缀：与项目自己的子 agent 划清归属——这两个只为 autoloop
+	// 循环派发而设，普通会话不该误触；细则归项目改写。
+	for _, name := range []string{"autoloop-coder", "autoloop-reviewer"} {
 		path := filepath.Join(agentDir, name+".md")
 		if _, err := os.Stat(path); err == nil {
 			skipped = append(skipped, name)

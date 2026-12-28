@@ -66,14 +66,14 @@ func TestInitScaffoldsProject(t *testing.T) {
 }
 
 // 测什么：init 扫描项目栈后生成项目级 .claude/agents 最小子 agent。
-// 输入：含 go.mod 的临时项目 + 预置一个同名旧 agent 文件。
-// 期望：按栈生成 coder/reviewer（含栈测试命令）；已有文件原样保留。
+// 输入：含 go.mod 的临时项目 + 预置一个 autoloop- 前缀同名旧 agent 文件。
+// 期望：按栈生成 autoloop-coder/autoloop-reviewer（含栈测试命令）；已有文件原样保留。
 func TestInitGeneratesProjectAgents(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "autoloop.json")
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.22\n"), 0o644)
-	// 预置旧 reviewer agent——init 不覆盖项目已有配置
-	old := filepath.Join(dir, ".claude", "agents", "reviewer.md")
+	// 预置旧 autoloop-reviewer agent——init 不覆盖项目已有配置
+	old := filepath.Join(dir, ".claude", "agents", "autoloop-reviewer.md")
 	os.MkdirAll(filepath.Dir(old), 0o755)
 	os.WriteFile(old, []byte("---\nname: coder\n---\n旧的"), 0o644)
 
@@ -94,7 +94,7 @@ func TestInitGeneratesProjectAgents(t *testing.T) {
 	if err != nil || !strings.Contains(string(coder), "旧的") {
 		t.Fatalf("existing project agent must not be overwritten: err=%v data=%q", err, coder)
 	}
-	newCoder, err := os.ReadFile(filepath.Join(dir, ".claude", "agents", "coder.md"))
+	newCoder, err := os.ReadFile(filepath.Join(dir, ".claude", "agents", "autoloop-coder.md"))
 	if err != nil {
 		t.Fatalf("coder agent should be generated: %v", err)
 	}
