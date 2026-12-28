@@ -472,7 +472,7 @@ func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (bool, string) {
 	if root == "" {
 		root = "."
 	}
-	out, code, _, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(r.cfg.Env), 300*time.Second)
+	out, code, _, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(r.cfg.Env), verifyTimeout(r.cfg))
 	tail := lastLines(string(out), 20)
 	if code != 0 {
 		return false, fmt.Sprintf("verify exit=%d\n%s", code, tail)

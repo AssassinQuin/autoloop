@@ -202,6 +202,7 @@ autoloop/
 17. 插件初始化：`autoloop init` 一条命令探测本机 mcp/插件能力、铺项目配置与知识文件骨架、按项目栈生成最小子 agent；详细子 agent 配置归各项目，插件不预设（第 19 节初始化段）。（负责人 2026-12-28 指令）
 18. 初始化生成的子 agent 带 `autoloop-` 前缀（autoloop-coder / autoloop-reviewer）：与项目自己的子 agent 划清归属，仅 autoloop 循环的格子会话派发，普通会话不自动触发。（负责人 2026-12-28 指令「属于 autoloop-项目-类型 子agent 用于区分？仅我们 autoloop 来用？」）
 19. `team` 段退役，模型分层收敛进 `agents` 注册表内置角色 worker/planner（一处表达，删糖衣层）；init 的子 agent 种子改插件模板数据（templates/agents/，占位替换），种子正文兜底内置；绑定模板铺标准流程约定（decompose 拆解、复盘回灌落点、分层配法）。（负责人 2026-12-28 指令「按推荐做①③：team 段退役 + init 模板化 + 标准流程绑定模板」）
+20. verify 墙钟可配：顶层 `verify_timeout_sec`（秒，正整数，缺省 300）——agent/run 格 verify 闸门共用；stopIf 快检维持 300s。起因：B 类两遍幂等验收 ≥860s，写死 300s 数学上不可能过（b3-3 giveup 实证）。（负责人 2026-12-29 授权自主修复）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 

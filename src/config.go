@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // AgentCfg 是每格短会话的调用参数。
@@ -52,6 +53,7 @@ type Config struct {
 	Notify        string               // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
 	ReportMinutes int                  // 定期进度报告墙钟间隔（分钟）；0=关
 	MaxCostUSD    float64              // 费用闸：队列累计成本触顶（美元）即停机；0=关
+	VerifyTimeout time.Duration        // verify 墙钟上限；0=缺省 300s。长验收（两遍幂等脚本）按项目配大
 	Agents        map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖，模型分层也归这里
 }
 
@@ -70,24 +72,25 @@ const (
 )
 
 type rawConfig struct {
-	Workdir       *string              `json:"workdir"`
-	Binding       *string              `json:"binding"`
-	Shell         *string              `json:"shell"`
-	Env           map[string]string    `json:"env"`
-	Agent         *rawAgent            `json:"agent"`
-	Admit         *rawAdmit            `json:"admit"`
-	Preflight     []string             `json:"preflight"`
-	MinWindow     *int                 `json:"min_window"`
-	MaxAttempts   *int                 `json:"max_attempts"`
-	MaxRetries    *int                 `json:"max_retries"`
-	LessonsFile   *string              `json:"lessons_file"`
-	RulesFile     *string              `json:"rules_file"`
-	RetroEvery    *int                 `json:"retro_every"`
-	MaxRetros     *int                 `json:"max_retros"`
-	Notify        *string              `json:"notify"`
-	ReportMinutes *int                 `json:"report_minutes"`
-	MaxCostUSD    *float64             `json:"max_cost_usd"`
-	Agents        map[string]*rawAgent `json:"agents"` // 角色注册表：角色名 → agent 段的稀疏覆盖
+	Workdir          *string              `json:"workdir"`
+	Binding          *string              `json:"binding"`
+	Shell            *string              `json:"shell"`
+	Env              map[string]string    `json:"env"`
+	Agent            *rawAgent            `json:"agent"`
+	Admit            *rawAdmit            `json:"admit"`
+	Preflight        []string             `json:"preflight"`
+	MinWindow        *int                 `json:"min_window"`
+	MaxAttempts      *int                 `json:"max_attempts"`
+	MaxRetries       *int                 `json:"max_retries"`
+	LessonsFile      *string              `json:"lessons_file"`
+	RulesFile        *string              `json:"rules_file"`
+	RetroEvery       *int                 `json:"retro_every"`
+	MaxRetros        *int                 `json:"max_retros"`
+	Notify           *string              `json:"notify"`
+	ReportMinutes    *int                 `json:"report_minutes"`
+	MaxCostUSD       *float64             `json:"max_cost_usd"`
+	VerifyTimeoutSec *int                 `json:"verify_timeout_sec"`
+	Agents           map[string]*rawAgent `json:"agents"` // 角色注册表：角色名 → agent 段的稀疏覆盖
 }
 
 type rawAgent struct {
@@ -139,7 +142,7 @@ func LoadConfig(path string) (Config, error) {
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
-		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true,
+		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
 		"agents": true,
 	}
 	for k := range keys {
@@ -262,6 +265,13 @@ func LoadConfig(path string) (Config, error) {
 			cfg.ReportMinutes = *raw.ReportMinutes
 		}
 	}
+	if raw.VerifyTimeoutSec != nil {
+		if *raw.VerifyTimeoutSec <= 0 {
+			errs = append(errs, "verify_timeout_sec must be positive")
+		} else {
+			cfg.VerifyTimeout = time.Duration(*raw.VerifyTimeoutSec) * time.Second
+		}
+	}
 	if raw.MaxCostUSD != nil {
 		if *raw.MaxCostUSD < 0 {
 			errs = append(errs, fmt.Sprintf("max_cost_usd: must be >= 0, got %g", *raw.MaxCostUSD))
@@ -380,4 +390,12 @@ func joinErrors(errs []string) string {
 		out += e
 	}
 	return out
+}
+
+// verifyTimeout verify 闸门的墙钟上限：配置优先，缺省 300s。
+func verifyTimeout(c Config) time.Duration {
+	if c.VerifyTimeout > 0 {
+		return c.VerifyTimeout
+	}
+	return 300 * time.Second
 }

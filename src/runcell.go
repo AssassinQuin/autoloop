@@ -38,7 +38,7 @@ func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass 
 	if err := ctx.Err(); err != nil {
 		return false, "cancelled before verify", ""
 	}
-	verifyOut, verifyCode, verifyTimedOut, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(cfg.Env), defaultVerifyTimeout)
+	verifyOut, verifyCode, verifyTimedOut, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(cfg.Env), verifyTimeout(cfg))
 
 	pass = cmdCode == 0 && !cmdTimedOut && verifyCode == 0 && !verifyTimedOut
 	tail = lastLines(string(verifyOut), 20)
