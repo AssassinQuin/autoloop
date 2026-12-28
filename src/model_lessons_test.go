@@ -173,3 +173,48 @@ func TestLessonsFreshPerSpawn(t *testing.T) {
 		t.Fatal("stale lessons must not leak into the next spawn")
 	}
 }
+
+// —— 追加：rules_file 一等配置（不再绑死二进制位置）——
+
+func TestRulesFileConfigField(t *testing.T) {
+	cfgJSON := `{
+	  "workdir": "wd", "binding": "b.md", "shell": "/bin/sh", "rules_file": "my/rules.md",
+	  "agent": {"cmd": "claude -p", "permission_mode": "auto"}
+	}`
+	p := filepath.Join(t.TempDir(), "autoloop.json")
+	if err := os.WriteFile(p, []byte(cfgJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(p)
+	if err != nil {
+		t.Fatalf("rules_file must parse: %v", err)
+	}
+	if cfg.RulesFile != "my/rules.md" {
+		t.Fatalf("rules_file lost: %q", cfg.RulesFile)
+	}
+
+	// spawn 侧：rules_file 配置优先；未配置沿用 exeDir/../rules.md 现状
+	run, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
+	if _, err := readRules(run, selfExe); err != nil {
+		t.Fatalf("fallback must resolve exe-relative rules.md: %v", err)
+	}
+	alt := filepath.Join(t.TempDir(), "my-rules.md")
+	if err := os.WriteFile(alt, []byte("规则来自配置字段"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run.RulesFile = alt
+	data, err := readRules(run, selfExe)
+	if err != nil || !strings.Contains(string(data), "规则来自配置字段") {
+		t.Fatalf("rules_file must take priority, got err=%v data=%q", err, data)
+	}
+	// 会话提示词确实吃到配置的规则
+	run2, selfExe2 := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
+	run2.RulesFile = alt
+	if normal, _, _, _ := RunAgentCell(context.Background(), run2, agentCell(), 1, "", selfExe2, nil); !normal {
+		t.Fatal("setup should end normally")
+	}
+	prompt, err := os.ReadFile(run2.Env["PROMPT_OUT"])
+	if err != nil || !strings.Contains(string(prompt), "规则来自配置字段") {
+		t.Fatalf("session prompt must carry configured rules: %v", err)
+	}
+}

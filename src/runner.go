@@ -361,7 +361,8 @@ func Run(ctx context.Context, cfgPath string) error {
 		cell.Status = "running"
 		r.queue.Attempts++
 		r.saveQueue(queuePath)
-		r.logf("cell %s attempt %d: %s", cell.ID, cell.Attempts, cell.Title)
+		// 格级尝试数在 executeCell 入口自增——日志行打印的是即将开跑的那一次（+1）
+		r.logf("cell %s attempt %d: %s", cell.ID, cell.Attempts+1, cell.Title)
 
 		oc := r.executeCell(ctx, cell, selfExe)
 		if cell.Kind == "agent" || cell.Kind == "refill" {

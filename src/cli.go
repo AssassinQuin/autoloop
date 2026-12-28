@@ -93,6 +93,38 @@ func cmdValidate(args []string) error {
 		fmt.Printf("binding: ok (%s)\n", cfg.Binding)
 	}
 
+	// 三个知识文件的存在性一起核：rules（配置路径或 exe 相对）、binding、lessons。
+	// rules/binding 缺 = 每格必炸，报错；lessons 缺席是合法口径（整段不注入），只提示
+	rulesPath := cfg.RulesFile
+	if rulesPath == "" {
+		if exe, err := os.Executable(); err == nil {
+			rulesPath = filepath.Join(filepath.Dir(exe), "..", "rules.md")
+		}
+	}
+	if rulesPath == "" {
+		errs = append(errs, "rules: cannot resolve (no rules_file configured)")
+	} else if _, err := os.ReadFile(rulesPath); err != nil {
+		errs = append(errs, fmt.Sprintf("rules %s unreadable: %v", rulesPath, err))
+	} else {
+		fmt.Printf("rules: ok (%s)\n", rulesPath)
+	}
+	if cfg.LessonsFile != "" {
+		if _, err := os.ReadFile(cfg.LessonsFile); err != nil {
+			fmt.Printf("lessons_file: %s absent (cells start without lessons)\n", cfg.LessonsFile)
+		} else {
+			fmt.Printf("lessons_file: ok (%s)\n", cfg.LessonsFile)
+		}
+	}
+
+	// mcp_allow 名单：解析不到的名字在这里就报（列出缺名），不等到格子运行时才炸
+	if len(cfg.Agent.MCPAllow) > 0 {
+		if _, _, err := resolveMCPAllow(cfg.Agent.MCPAllow); err != nil {
+			errs = append(errs, err.Error())
+		} else {
+			fmt.Printf("mcp_allow: ok (%d servers)\n", len(cfg.Agent.MCPAllow))
+		}
+	}
+
 	if len(errs) > 0 {
 		return fmt.Errorf("validate failed, %d problem(s):\n  - %s", len(errs), strings.Join(errs, "\n  - "))
 	}

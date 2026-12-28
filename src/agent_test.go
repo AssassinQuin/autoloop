@@ -54,7 +54,8 @@ func fakeEnv(t *testing.T, jsonBody, exitCode string) (cfg Config, selfExe strin
 			"EXIT_CODE":  exitCode,
 		},
 		Agent: AgentCfg{Cmd: script, MaxTurns: 2, PermissionMode: "auto",
-			DisallowedTools: []string{"AskUserQuestion"}},
+			DisallowedTools: []string{"AskUserQuestion"},
+			BundledSkills:   true}, // 模拟配置缺省：不碰内置技能
 	}
 	return cfg, selfExe
 }

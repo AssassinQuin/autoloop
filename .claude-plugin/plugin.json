@@ -2,8 +2,5 @@
   "name": "autoloop",
   "displayName": "AutoLoop",
   "version": "0.1.0",
-  "description": "Autonomous task-loop driver: an external Go driver runs a queue of cells, one fresh headless Claude session per cell, completion decided only by verify commands.",
-  "author": {
-    "name": "Quin"
-  }
+  "description": "Autonomous task-loop driver: an external Go driver runs a queue of cells, one fresh headless Claude session per cell, completion decided only by verify commands."
 }

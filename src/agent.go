@@ -67,7 +67,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if err != nil {
 		return false, "shell resolve: " + err.Error(), "", nil
 	}
-	rules, err := readRulesFile(selfExe)
+	rules, err := readRules(cfg, selfExe)
 	if err != nil {
 		return false, "rules file: " + err.Error(), "", nil
 	}
@@ -100,6 +100,28 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		}
 	} else {
 		cmd += " --model " + model
+	}
+	// MCP 白名单：驱动器自己解析每个名字的定义（user 级 → 插件清单），生成临时
+	// 配置（0600）再用 --strict-mcp-config 独占挂载——项目不再手写 mcp 配置文件。
+	// 解析不到 → 显性失败（validate 同样拦），绝不静默降级
+	if len(cfg.Agent.MCPAllow) > 0 {
+		defs, _, err := resolveMCPAllow(cfg.Agent.MCPAllow)
+		if err != nil {
+			return false, "mcp_allow resolve: " + err.Error(), "", nil
+		}
+		mcpFile, err := writeTempJSON(cfg.Workdir, "mcp-allow-*.json", map[string]any{"mcpServers": defs})
+		if err != nil {
+			return false, "mcp config write: " + err.Error(), "", nil
+		}
+		cmd += " --strict-mcp-config --mcp-config " + mcpFile
+	}
+	// bundled_skills=false：驱动器生成最小 settings（0600），项目不再手写 settings 文件
+	if !cfg.Agent.BundledSkills {
+		settingsFile, err := writeTempJSON(cfg.Workdir, "settings-agent-*.json", map[string]any{"disableBundledSkills": true})
+		if err != nil {
+			return false, "settings write: " + err.Error(), "", nil
+		}
+		cmd += " --settings " + settingsFile
 	}
 	// extra_args 逐字追加在最末（负责人自己拼旗标，驱动器不解释不改写）
 	for _, a := range cfg.Agent.ExtraArgs {
@@ -309,6 +331,15 @@ func appendToolsDedup(tools []string, seen map[string]bool, names []string) []st
 
 // readRulesFile 按「可执行文件旁边上一级」找 rules.md：bin/autoloop → ../rules.md，
 // 仓库根与 dist/autoloop 布局都成立。
+// readRules 取规则全文：rules_file 配置优先（一等配置，不再绑死二进制位置——
+// 二进制拷走或换目录时配置路径不受影响）；未配置沿用 exeDir/../rules.md 现状。
+func readRules(cfg Config, selfExe string) ([]byte, error) {
+	if cfg.RulesFile != "" {
+		return os.ReadFile(cfg.RulesFile)
+	}
+	return readRulesFile(selfExe)
+}
+
 func readRulesFile(selfExe string) ([]byte, error) {
 	if selfExe == "" {
 		exe, err := os.Executable()

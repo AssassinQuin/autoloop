@@ -42,7 +42,7 @@
 **Interfaces:**
 - Produces: 二进制名 `autoloop`；子命令集 `validate|preflight|queue|run|status|stop`；`-c` 全局旗标指配置路径，缺省 `./autoloop.json`。
 
-- [ ] **Step 1: 落骨架文件**。`plugin.json`：`name: "autoloop"`、`description`、`version: "0.1.0"`、`author.name: "Quin"`。`marketplace.json`：`name: "autoloop-local"`、`plugins: [{name: "autoloop", source: "./", description}]`（本地目录 marketplace，source 指仓库根自身）。`src/main.go`：`switch os.Args[1]` 分发到空实现，每个返回「not implemented yet」。
+- [ ] **Step 1: 落骨架文件**。`plugin.json`：`name: "autoloop"`、`description`、`version: "0.1.0"`、`author.name: <作者名，可省略>`。`marketplace.json`：`name: "autoloop-local"`、`plugins: [{name: "autoloop", source: "./", description}]`（本地目录 marketplace，source 指仓库根自身）。`src/main.go`：`switch os.Args[1]` 分发到空实现，每个返回「not implemented yet」。
 - [ ] **Step 2: 构建通过**。Run: `cd src && go build ./...`。Expected: 无输出（成功）。
 - [ ] **Step 3: build.sh**。内容：`set -euo pipefail`；`cd src`；三平台 `CGO_ENABLED=0 GOOS=… GOARCH=… go build -trimpath -ldflags='-s -w' -o ../dist/autoloop/bin/autoloop[.exe] .`；`cp -R` 根下 `.claude-plugin`、`skills`、`rules.md`、`README.md` 进 `dist/autoloop/`。Run: `bash scripts/build.sh && ls dist/autoloop/bin`。Expected: 三个二进制 + 清单文件齐。
 - [ ] **Step 4: 插件校验**。Run: `claude plugin validate ~/code/personal/autoloop && claude plugin validate ~/code/personal/autoloop/dist/autoloop`。Expected: 两处都 `Validation passed`（v2.1.289+ 支持同验 marketplace 与 plugin）。

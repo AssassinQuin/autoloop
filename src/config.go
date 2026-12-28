@@ -17,7 +17,9 @@ type AgentCfg struct {
 	AllowedTools    []string `json:"allowed_tools"`
 	DisallowedTools []string `json:"disallowed_tools"`
 	Model           string   `json:"model"`            // 全局模型；空=不传。cell.Model 可逐格覆盖
-	ExtraArgs       []string `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）
+	MCPAllow        []string `json:"mcp_allow"`        // 只挂名单里的 MCP server（驱动器自己解析）；空=完全不碰 MCP 配置
+	BundledSkills   bool     `json:"bundled_skills"`   // true=不干预（缺省）；false=驱动器生成 settings 关掉内置技能
+	ExtraArgs       []string `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）；逃生舱
 	MaxWallMinutes  int      `json:"max_wall_minutes"` // 墙钟预算（分钟），0=off；到点杀会话按失败重试
 	QuietMinutes    int      `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
 }
@@ -43,6 +45,7 @@ type Config struct {
 	MaxAttempts int
 	MaxRetries  int
 	LessonsFile string // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
+	RulesFile   string // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -71,6 +74,7 @@ type rawConfig struct {
 	MaxAttempts *int              `json:"max_attempts"`
 	MaxRetries  *int              `json:"max_retries"`
 	LessonsFile *string           `json:"lessons_file"`
+	RulesFile   *string           `json:"rules_file"`
 }
 
 type rawAgent struct {
@@ -83,6 +87,8 @@ type rawAgent struct {
 	MaxWallMinutes  *int     `json:"max_wall_minutes"`
 	QuietMinutes    *int     `json:"quiet_minutes"`
 	Model           *string  `json:"model"`
+	MCPAllow        []string `json:"mcp_allow"`
+	BundledSkills   *bool    `json:"bundled_skills"`
 }
 
 type rawAdmit struct {
@@ -110,7 +116,7 @@ func LoadConfig(path string) (Config, error) {
 	known := map[string]bool{
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
-		"lessons_file": true,
+		"lessons_file": true, "rules_file": true,
 	}
 	for k := range keys {
 		if !known[k] {
@@ -165,6 +171,9 @@ func LoadConfig(path string) (Config, error) {
 	if raw.LessonsFile != nil {
 		cfg.LessonsFile = *raw.LessonsFile
 	}
+	if raw.RulesFile != nil {
+		cfg.RulesFile = *raw.RulesFile
+	}
 
 	if raw.Agent == nil {
 		errs = append(errs, "agent: required")
@@ -193,6 +202,11 @@ func LoadConfig(path string) (Config, error) {
 		cfg.Agent.AllowedTools = raw.Agent.AllowedTools
 		cfg.Agent.DisallowedTools = raw.Agent.DisallowedTools
 		cfg.Agent.ExtraArgs = raw.Agent.ExtraArgs
+		cfg.Agent.MCPAllow = raw.Agent.MCPAllow
+		cfg.Agent.BundledSkills = true // 缺省 true=不碰；显式 false 才生成 settings
+		if raw.Agent.BundledSkills != nil {
+			cfg.Agent.BundledSkills = *raw.Agent.BundledSkills
+		}
 		if raw.Agent.Model != nil {
 			cfg.Agent.Model = *raw.Agent.Model
 		}

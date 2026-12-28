@@ -2,7 +2,7 @@
   "name": "autoloop-local",
   "description": "Local marketplace for the autoloop autonomous task-loop plugin",
   "owner": {
-    "name": "Quin"
+    "name": "autoloop"
   },
   "plugins": [
     {
