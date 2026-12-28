@@ -79,20 +79,34 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		return false, "cancelled before agent", ""
 	}
 	started := time.Now()
-	out, code, timedOut, _ := RunViaShellStdin(shell, cmd, cfg.Workdir, env, []byte(prompt), timeout)
+	root := cfg.Root
+	if root == "" {
+		root = "."
+	}
+	out, code, timedOut, _ := RunViaShellStdinCtx(ctx, shell, cmd, root, env, []byte(prompt), timeout)
 
 	m, ok := ExtractResultJSON(out)
 	normalEnd = ok && !timedOut
-	if !normalEnd {
+	// Review I2：结果带 is_error:true（API/登录态类故障）= 基础设施故障——
+	// 会话正常退出但产物不可信，烧格子重试只会把坏格标成 blocked
+	if normalEnd {
+		if isErr, _ := m["is_error"].(bool); isErr {
+			normalEnd = false
+			tail = "result carries is_error:true (session-level failure, not a cell failure)"
+		}
+	}
+	if !normalEnd && tail == "" {
 		tail = "no result JSON from agent session"
 		if timedOut {
 			tail = "agent session killed at timeout"
 		}
 		tail += "\n" + lastLines(string(out), 20)
-	} else if r, isStr := m["result"].(string); isStr && r != "" {
-		tail = lastLines(r, 20)
-	} else {
-		tail = lastLines(string(out), 20)
+	} else if normalEnd {
+		if r, isStr := m["result"].(string); isStr && r != "" {
+			tail = lastLines(r, 20)
+		} else {
+			tail = lastLines(string(out), 20)
+		}
 	}
 	var exitPtr *int
 	if !timedOut {

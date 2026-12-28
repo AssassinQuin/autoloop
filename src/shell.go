@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,11 +36,16 @@ func ResolveShell(cfgShell string) (string, error) {
 // 超时杀整个进程组；env 是追加（os.Environ 之后），同名后者生效。
 // exitCode 约定：spawn 失败 127；超时被杀非 0（杀后读到 0 的罕见情形按 124 记）。
 func RunViaShell(shell, command, dir string, env []string, timeout time.Duration) ([]byte, int, bool, error) {
-	return runShellCommon(shell, command, dir, env, nil, timeout)
+	return RunViaShellCtx(context.Background(), shell, command, dir, env, timeout)
 }
 
-// runShellCommon 是 shell 执行的唯一主体：进程组启动、超时整组杀、合并输出。
-func runShellCommon(shell, command, dir string, env []string, stdin []byte, timeout time.Duration) ([]byte, int, bool, error) {
+// RunViaShellCtx 是带取消的同款执行：ctx 取消（驱动器收到信号）时整组杀掉在跑的子进程。
+func RunViaShellCtx(ctx context.Context, shell, command, dir string, env []string, timeout time.Duration) ([]byte, int, bool, error) {
+	return runShellCommon(ctx, shell, command, dir, env, nil, timeout)
+}
+
+// runShellCommon 是 shell 执行的唯一主体：进程组启动、超时/取消整组杀、合并输出。
+func runShellCommon(ctx context.Context, shell, command, dir string, env []string, stdin []byte, timeout time.Duration) ([]byte, int, bool, error) {
 	c := exec.Command(shell, "-c", command)
 	c.Dir = dir
 	if len(env) > 0 {
@@ -67,6 +73,11 @@ func runShellCommon(shell, command, dir string, env []string, stdin []byte, time
 		timedOut = true
 		killProcGroup(c.Process)
 		waitErr = <-done
+	case <-ctx.Done():
+		// 驱动器收到信号：先整组杀子进程，不留孤儿会话烧 token
+		timedOut = true
+		killProcGroup(c.Process)
+		waitErr = <-done
 	case waitErr = <-done:
 	}
 	out := []byte(buf.String())
@@ -89,12 +100,14 @@ func runShellCommon(shell, command, dir string, env []string, stdin []byte, time
 // RunViaShellStdin 是带 stdin 的同款执行（台账 Task6 裁决：Task 5 签名不动，
 // agent 格的提示词经此进 stdin，不经 argv）。stdin 为 nil 时等价 RunViaShell。
 func RunViaShellStdin(shell, command, dir string, env []string, stdin []byte, timeout time.Duration) ([]byte, int, bool, error) {
-	if stdin == nil {
-		return RunViaShell(shell, command, dir, env, timeout)
-	}
+	return RunViaShellStdinCtx(context.Background(), shell, command, dir, env, stdin, timeout)
+}
+
+// RunViaShellStdinCtx 是带取消的同款执行（信号驱动的整组杀同 RunViaShellCtx）。
+func RunViaShellStdinCtx(ctx context.Context, shell, command, dir string, env []string, stdin []byte, timeout time.Duration) ([]byte, int, bool, error) {
 	// 借道环境变量把字节交给内层：临时包装脚本会破坏「单出口」原则，
 	// 所以在 exec 层直连——复制 RunViaShell 的主体，多一行 Stdin 管线
-	return runShellCommon(shell, command, dir, env, stdin, timeout)
+	return runShellCommon(ctx, shell, command, dir, env, stdin, timeout)
 }
 
 // envSlice 把配置的 env 映射转成 KEY=VAL 追加片。

@@ -17,6 +17,7 @@ type runner struct {
 	cfg              Config
 	queue            *Queue
 	workdir          string
+	cfgAbsPath       string // 绝对配置路径：进补格提示词（会话 cwd 在项目根，必须给全路径）
 	logf             func(string, ...any)
 	consecutiveInfra int
 	lastRefillMiss   bool // 补格落空后不再连插补格——排空队列就是终点
@@ -122,7 +123,7 @@ func (r *runner) stopFilePresent() string {
 }
 
 // runStopIf 格子做完后的停机检查：退出 0 即停；起不来或非 0 都继续（停机从保守）。
-func (r *runner) runStopIf(cell *Cell) string {
+func (r *runner) runStopIf(ctx context.Context, cell *Cell) string {
 	if cell.StopIf == "" {
 		return ""
 	}
@@ -130,7 +131,11 @@ func (r *runner) runStopIf(cell *Cell) string {
 	if err != nil {
 		return ""
 	}
-	_, code, _, _ := RunViaShell(shell, cell.StopIf, r.workdir, envSlice(r.cfg.Env), 300*time.Second)
+	root := r.cfg.Root
+	if root == "" {
+		root = "."
+	}
+	_, code, _, _ := RunViaShellCtx(ctx, shell, cell.StopIf, root, envSlice(r.cfg.Env), 300*time.Second)
 	if code == 0 {
 		return "stop_if"
 	}
@@ -175,8 +180,8 @@ func (r *runner) insertRefill(selfExe string) bool {
 		}
 	}
 	brief := fmt.Sprintf(`活格（活动+待办）不足 %d，从绑定文件描述的排产路线里补格。
-用 %s queue add --kind run|agent --cmd <命令> --verify <验证> --title <标题> [--brief <说明>] <id> 逐格加入队列。
-补不出可补的格时走放弃通道（写明「无可补」），不要硬凑。`, r.cfg.MinWindow, selfExe)
+用 %s -c %s queue add --kind run|agent --cmd <命令> --verify <验证> --title <标题> [--brief <说明>] <id> 逐格加入队列（-c 给绝对路径：你的 cwd 是项目根）。
+补不出可补的格时走放弃通道（写明「无可补」），不要硬凑。`, r.cfg.MinWindow, selfExe, r.cfgAbsPath)
 	r.queue.Cells = append(r.queue.Cells, &Cell{ID: id, Kind: "refill", Title: "补格",
 		Brief: brief, Status: "pending"})
 	return true
@@ -240,7 +245,7 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 			// refill 与未写验证的 agent 格：会话正常结束即视为过（refill 的真判据在下面）
 			return outcome{"pass", tail, logPath}
 		}
-		vpass, vtail := r.verifyOnly(cell)
+		vpass, vtail := r.verifyOnly(ctx, cell)
 		if vpass {
 			return outcome{"pass", vtail, logPath}
 		}
@@ -251,12 +256,16 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 }
 
 // verifyOnly 只跑验证命令（agent 格的完成判定）。
-func (r *runner) verifyOnly(cell *Cell) (bool, string) {
+func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (bool, string) {
 	shell, err := ResolveShell(r.cfg.Shell)
 	if err != nil {
 		return false, "shell resolve: " + err.Error()
 	}
-	out, code, _, _ := RunViaShell(shell, cell.Verify, r.workdir, envSlice(r.cfg.Env), 300*time.Second)
+	root := r.cfg.Root
+	if root == "" {
+		root = "."
+	}
+	out, code, _, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(r.cfg.Env), 300*time.Second)
 	tail := lastLines(string(out), 20)
 	if code != 0 {
 		return false, fmt.Sprintf("verify exit=%d\n%s", code, tail)
@@ -301,19 +310,15 @@ func Run(ctx context.Context, cfgPath string) error {
 	r := &runner{cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
 		fmt.Printf(f+"\n", a...)
 	}}
+	if abs, err := filepath.Abs(cfgPath); err == nil {
+		r.cfgAbsPath = abs
+	}
 	release, err := AcquireLock(cfg.Workdir)
 	if err != nil {
 		return err
 	}
 	defer release()
 
-	// 机器守护：不通过就停，等的过程中读数留痕
-	if cfg.Admit != nil {
-		if err := WaitAdmit(ctx, *cfg.Admit, r.logf); err != nil {
-			r.needsAttention("machine-guard", "admit did not pass: "+err.Error())
-			return err
-		}
-	}
 	selfExe, _ := os.Executable()
 
 	for {
@@ -327,6 +332,13 @@ func Run(ctx context.Context, cfgPath string) error {
 		if reason := r.budgetExceeded(); reason != "" {
 			r.needsAttention(reason, fmt.Sprintf("尝试已达上限 %d", r.cfg.MaxAttempts))
 			return nil
+		}
+		// 机器守护：每轮开头都跑（Review I1——启动时跑一次挡不住格与格之间机器变红）
+		if cfg.Admit != nil {
+			if err := WaitAdmit(ctx, *cfg.Admit, r.logf); err != nil {
+				r.needsAttention("machine-guard", "admit did not pass: "+err.Error())
+				return err
+			}
 		}
 		if r.needsRefill() {
 			if r.insertRefill(selfExe) {
@@ -344,6 +356,27 @@ func Run(ctx context.Context, cfgPath string) error {
 		r.logf("cell %s attempt %d: %s", cell.ID, r.queue.Attempts, cell.Title)
 
 		oc := r.executeCell(ctx, cell, selfExe)
+		if cell.Kind == "agent" || cell.Kind == "refill" {
+			// 会话可能经 queue add 改过盘上的队列——重读合并，内存状态对已有 id 说了算
+			// （Review C1：不重读则补格会话写的新格被下一次 save 覆盖丢失）
+			if err := r.reloadMerged(queuePath); err != nil && r.logf != nil {
+				r.logf("queue reload after agent session failed: %v", err)
+			}
+			// 合并后 cell 指针可能已被换掉，取回本格的最新指针
+			for _, c := range r.queue.Cells {
+				if c.ID == cell.ID {
+					cell = c
+					break
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			// 信号停机（Review I3）：先保住会话写盘的新格（上面已合并），
+			// 再把在跑的格退回 pending——不烧重试、不记红；半截产物由下次启动的 running 复位接手
+			cell.Status = "pending"
+			r.saveQueue(queuePath)
+			return nil
+		}
 		if cell.Kind == "refill" && oc.kind == "pass" {
 			// refill 的真判据：补完之后活格过线；没过线=补不出来，不算红
 			if r.queue.LiveCount() < r.cfg.MinWindow {
@@ -360,7 +393,7 @@ func Run(ctx context.Context, cfgPath string) error {
 			return nil
 		}
 		if cell.Status == "done" {
-			if reason := r.runStopIf(cell); reason != "" {
+			if reason := r.runStopIf(ctx, cell); reason != "" {
 				r.needsAttention(reason, "stop_if 对格子 "+cell.ID+" 返回 0")
 				return nil
 			}
@@ -372,4 +405,26 @@ func (r *runner) saveQueue(path string) {
 	if err := r.queue.Save(path); err != nil && r.logf != nil {
 		r.logf("queue save failed: %v", err)
 	}
+}
+
+// reloadMerged 从盘上重读队列并与内存合并：已有 id 以内存状态为准（status/retries 归驱动器），
+// 盘上多出来的 id（会话补的格）追加。Attempts 取两者较大值。
+func (r *runner) reloadMerged(path string) error {
+	disk, err := LoadQueue(path)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, c := range r.queue.Cells {
+		known[c.ID] = true
+	}
+	for _, c := range disk.Cells {
+		if !known[c.ID] {
+			r.queue.Cells = append(r.queue.Cells, c)
+		}
+	}
+	if disk.Attempts > r.queue.Attempts {
+		r.queue.Attempts = disk.Attempts
+	}
+	return nil
 }

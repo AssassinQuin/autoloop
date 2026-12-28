@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -20,9 +23,12 @@ func newFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
-// cmdRun 进主循环（context.Background：驱动器以自身进程生命周期为界）。
+// cmdRun 进主循环（Review I3：SIGINT/SIGTERM 经 NotifyContext 进 ctx——
+// 在跑的格子的整组子进程被杀掉，格子退回 pending，不烧重试）。
 func cmdRun(args []string) error {
-	return Run(context.Background(), cfgPath)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return Run(ctx, cfgPath)
 }
 
 func cmdValidate(args []string) error {
@@ -46,20 +52,24 @@ func cmdValidate(args []string) error {
 		}
 	}
 
-	// claude：三形态解析 + --version 真跑
-	claude, form, err := ResolveClaude()
-	if err != nil {
-		errs = append(errs, err.Error())
+	// claude：形态信息 + 真跑探测。探测走 cfg.agent.cmd 本身（Review I4）——
+	// 与 run 同一条命令路，validate 过就是 run 能起；另探的 claude 只作形态参考
+	if _, form, err := ResolveClaude(); err != nil {
+		errs = append(errs, "claude resolution: "+err.Error())
 	} else {
-		probe := fmt.Sprintf("%s --version", quoteIfNeeded(claude))
-		if form == "cmd" {
-			probe = fmt.Sprintf("cmd /c %s --version", quoteIfNeeded(claude))
+		fmt.Printf("claude resolution: %s form\n", form)
+	}
+	{
+		probeEnv := envSlice(cfg.Env)
+		if runtime.GOOS == "windows" {
+			probeEnv = append(probeEnv, "MSYS_NO_PATHCONV=1")
 		}
-		out, code, _, serr := RunViaShell(shellSafe(cfg), probe, "", envSlice(cfg.Env), 60*time.Second)
+		probe := cfg.Agent.Cmd + " --version"
+		out, code, _, serr := RunViaShell(shellSafe(cfg), probe, cfg.Root, probeEnv, 60*time.Second)
 		if serr != nil || code != 0 {
-			errs = append(errs, fmt.Sprintf("claude --version failed (exit %v, err %v)", code, serr))
+			errs = append(errs, fmt.Sprintf("agent cmd probe failed (%s): exit=%v err=%v", probe, code, serr))
 		} else {
-			fmt.Printf("claude: ok (%s form) %s\n", form, firstNonEmptyLine(string(out)))
+			fmt.Printf("agent cmd: ok (%s) %s\n", probe, firstNonEmptyLine(string(out)))
 		}
 	}
 
@@ -103,9 +113,13 @@ func cmdPreflight(args []string) error {
 	if err != nil {
 		return err
 	}
+	root := cfg.Root
+	if root == "" {
+		root = "."
+	}
 	var failed []string
 	for _, c := range cfg.Preflight {
-		_, code, _, serr := RunViaShell(shell, c, cfg.Workdir, envSlice(cfg.Env), 600*time.Second)
+		_, code, _, serr := RunViaShell(shell, c, root, envSlice(cfg.Env), 600*time.Second)
 		if serr != nil || code != 0 {
 			failed = append(failed, fmt.Sprintf("  - exit=%v err=%v cmd: %s", code, serr, c))
 		} else {

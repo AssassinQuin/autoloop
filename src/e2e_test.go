@@ -210,6 +210,149 @@ func TestE2ECInfraTwiceStops(t *testing.T) {
 	}
 }
 
+func TestE2ERefillSessionAddsCells(t *testing.T) {
+	// Review C1：补格会话经 queue add 写盘的格子，驱动器重读合并后必须保留
+	bin := buildDriver(t)
+	dir := t.TempDir()
+	workdir := filepath.Join(dir, "workdir")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "autoloop.json")
+	fake := filepath.Join(dir, "fake-claude")
+	// 补格会话：往队列里加一格真格子，然后正常结束
+	body := "#!/bin/sh\n" +
+		`echo "AUTOLOOP=[$AUTOLOOP] CFG=[$CFG]" >&2` + "\n" +
+		`"$AUTOLOOP" -c "$CFG" queue add --kind run --cmd "true" --verify "true" --title "补上的格子" newcell-b >/dev/null` + "\n" +
+		"echo '{\"type\":\"result\",\"result\":\"added\"}'\nexit 0\n"
+	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("规则。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binding := filepath.Join(dir, "binding.md")
+	if err := os.WriteFile(binding, []byte("绑定。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","min_window":3,
+	  "agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`, workdir, binding, fake)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeQueue(t, workdir, []*Cell{
+		{ID: "a", Kind: "run", Cmd: "true", Verify: "true", Status: "pending"},
+		{ID: "b", Kind: "run", Cmd: "true", Verify: "true", Status: "pending"},
+	})
+	code := runDriverEnv(t, bin, cfgPath, map[string]string{
+		"AUTOLOOP": bin, "CFG": cfgPath,
+	})
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	q := readQueue(t, workdir)
+	var newcell *Cell
+	var refillDone bool
+	for _, c := range q.Cells {
+		if c.ID == "newcell-b" {
+			newcell = c
+		}
+		if c.Kind == "refill" && c.Status == "done" {
+			refillDone = true
+		}
+	}
+	if newcell == nil {
+		for _, c := range q.Cells {
+			t.Logf("cell %s [%s] %s", c.ID, c.Kind, c.Status)
+		}
+		data, _ := os.ReadFile(filepath.Join(workdir, "journal.jsonl"))
+		t.Logf("journal:\n%s", string(data))
+		if ents, _ := os.ReadDir(filepath.Join(workdir, "logs")); len(ents) > 0 {
+			for _, en := range ents {
+				if strings.Contains(en.Name(), "refill") {
+					b, _ := os.ReadFile(filepath.Join(workdir, "logs", en.Name()))
+					t.Logf("refill log %s:\n%s", en.Name(), string(b))
+				}
+			}
+		}
+		t.Fatalf("refill session added a cell but it was lost (overwritten by in-memory queue): %+v", q.Cells)
+	}
+	if newcell.Status != "done" {
+		t.Fatalf("added cell should have run to done, got %s", newcell.Status)
+	}
+	if !refillDone {
+		t.Fatal("refill cell should be done")
+	}
+	if counts := journalCounts(t, workdir); counts["pass"] != 3 { // a、b、newcell-b
+		t.Fatalf("want 3 pass, got %v", counts)
+	}
+}
+
+// runDriverEnv 带额外环境变量跑驱动器（给假 claude 传 AUTOLOOP/CFG 这类路径）。
+func runDriverEnv(t *testing.T, bin, cfgPath string, env map[string]string) int {
+	t.Helper()
+	cmd := exec.Command(bin, "-c", cfgPath, "run")
+	extra := os.Environ()
+	for k, v := range env {
+		extra = append(extra, k+"="+v)
+	}
+	cmd.Env = extra
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			t.Logf("driver output:\n%s", out.String())
+			return ee.ExitCode()
+		}
+		t.Fatalf("driver run: %v", err)
+	}
+	return 0
+}
+
+func TestE2EAgentSessionCwdIsProjectRoot(t *testing.T) {
+	// Review C2：短会话的工作目录是配置文件所在目录（项目根），不是 workdir
+	bin := buildDriver(t)
+	dir := t.TempDir()
+	workdir := filepath.Join(dir, "workdir")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "autoloop.json")
+	pwdOut := filepath.Join(dir, "pwd.txt")
+	fake := filepath.Join(dir, "fake-claude")
+	body := "#!/bin/sh\npwd > \"$PWD_OUT\"\necho '{\"type\":\"result\",\"result\":\"ok\"}'\nexit 0\n"
+	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("规则。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binding := filepath.Join(dir, "binding.md")
+	if err := os.WriteFile(binding, []byte("绑定。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","min_window":2,
+	  "agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`, workdir, binding, fake)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeQueue(t, workdir, []*Cell{
+		{ID: "ag", Kind: "agent", Brief: "b", Verify: "", TimeoutSec: 20, Status: "pending"},
+	})
+	if code := runDriverEnv(t, bin, cfgPath, map[string]string{"PWD_OUT": pwdOut}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	got, err := os.ReadFile(pwdOut)
+	if err != nil {
+		t.Fatalf("fake session never ran: %v", err)
+	}
+	if strings.TrimSpace(string(got)) != dir {
+		t.Fatalf("session cwd should be the project root %q, got %q", dir, strings.TrimSpace(string(got)))
+	}
+}
+
 func TestE2EDCrashAndResume(t *testing.T) {
 	bin := buildDriver(t)
 	cfgPath, workdir, _ := e2eEnv(t, "")

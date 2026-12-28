@@ -16,6 +16,7 @@ const (
 
 // RunRunCell 跑一个 run 格：返回是否通过、verify 输出尾部（失败时带退出信息）、日志路径。
 // ctx 取消时立即返回不通过（格级取消粒度：阶段之间检查，不中断子进程——超时归 RunViaShell 管）。
+// 命令的 cwd 是项目根 cfg.Root（Review C2），workdir 只放驱动器状态。
 func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass bool, tail string, logPath string) {
 	shell, err := ResolveShell(cfg.Shell)
 	if err != nil {
@@ -24,16 +25,20 @@ func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass 
 	if err := ctx.Err(); err != nil {
 		return false, "cancelled before run", ""
 	}
+	root := cfg.Root
+	if root == "" {
+		root = "."
+	}
 	runTimeout := defaultRunTimeout
 	if cell.TimeoutSec > 0 {
 		runTimeout = time.Duration(cell.TimeoutSec) * time.Second
 	}
 	started := time.Now()
-	cmdOut, cmdCode, cmdTimedOut, _ := RunViaShell(shell, cell.Cmd, cfg.Workdir, envSlice(cfg.Env), runTimeout)
+	cmdOut, cmdCode, cmdTimedOut, _ := RunViaShellCtx(ctx, shell, cell.Cmd, root, envSlice(cfg.Env), runTimeout)
 	if err := ctx.Err(); err != nil {
 		return false, "cancelled before verify", ""
 	}
-	verifyOut, verifyCode, verifyTimedOut, _ := RunViaShell(shell, cell.Verify, cfg.Workdir, envSlice(cfg.Env), defaultVerifyTimeout)
+	verifyOut, verifyCode, verifyTimedOut, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(cfg.Env), defaultVerifyTimeout)
 
 	pass = cmdCode == 0 && !cmdTimedOut && verifyCode == 0 && !verifyTimedOut
 	tail = lastLines(string(verifyOut), 20)

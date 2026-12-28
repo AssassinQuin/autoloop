@@ -47,6 +47,11 @@ func LoadQueue(path string) (*Queue, error) {
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	var q Queue
 	if err := dec.Decode(&q); err != nil {
+		// 空文件（0 字节：崩溃留下的半截写入或被人清空）单独给可读错误——
+		// 裸 "invalid JSON: EOF" 既不带文件名也不解释成因
+		if errors.Is(err, io.EOF) && len(data) == 0 {
+			return nil, fmt.Errorf("queue: %s is empty (0 bytes — a crashed write or an emptied file); restore it or delete it", filepath.Base(path))
+		}
 		// 截断文件走 ErrUnexpectedEOF（没有偏移），按文件尾定位；语法错走 SyntaxError 带偏移
 		off := -1
 		var syn *json.SyntaxError

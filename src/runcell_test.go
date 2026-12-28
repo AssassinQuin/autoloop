@@ -68,13 +68,14 @@ func TestRunCellCmdMissing(t *testing.T) {
 }
 
 func TestRunCellWorkdirIsCellScope(t *testing.T) {
+	// Review C2 重定口径：命令的工作目录是项目根（配置文件所在目录），workdir 只放驱动器状态
 	cfg := runCfg(t)
-	// 命令以 cfg.Workdir 为工作目录，产物落在里面
+	cfg.Root = t.TempDir() // 项目根
 	cell := &Cell{ID: "c5", Kind: "run", Cmd: "touch artifact.bin", Verify: "test -f artifact.bin"}
 	if pass, _, _ := RunRunCell(context.Background(), cfg, cell, 1); !pass {
-		t.Fatal("artifact written into workdir should verify")
+		t.Fatal("artifact written into project root should verify")
 	}
-	if _, err := os.Stat(filepath.Join(cfg.Workdir, "artifact.bin")); err != nil {
-		t.Fatalf("artifact not in workdir: %v", err)
+	if _, err := os.Stat(filepath.Join(cfg.Root, "artifact.bin")); err != nil {
+		t.Fatalf("artifact not in project root: %v", err)
 	}
 }

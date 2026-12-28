@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // AgentCfg 是每格短会话的调用参数（spec 第 8 节）。
@@ -29,6 +30,7 @@ type Config struct {
 	Workdir     string
 	Binding     string
 	Shell       string
+	Root        string // 项目根 = 配置文件所在目录（绝对路径）；格子命令与会话的 cwd
 	Env         map[string]string
 	Agent       AgentCfg
 	Admit       *AdmitCfg
@@ -205,6 +207,12 @@ func LoadConfig(path string) (Config, error) {
 
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("config has %d problem(s):\n  - %s", len(errs), joinErrors(errs))
+	}
+	// 项目根 = 配置文件所在目录（Review C2）：格子命令、短会话、preflight 都以它为 cwd，
+	// 相对路径（绑定里的管线命令、补格 queue add 的 -c）全部落在这里
+	absCfg, err := filepath.Abs(path)
+	if err == nil {
+		cfg.Root = filepath.Dir(absCfg)
 	}
 	return cfg, nil
 }
