@@ -82,18 +82,125 @@ func cmdInit(args []string) error {
 		return err
 	}
 
+	// —— 项目级子 agent：扫描技术栈，生成最小会话内帮手 ——
+	stacks := scanStacks(root)
+	agentDir := filepath.Join(root, ".claude", "agents")
+	generated, skipped, err := writeProjectAgents(agentDir, stacks)
+	if err != nil {
+		return err
+	}
+
 	// —— 报告 ——
 	var b strings.Builder
 	fmt.Fprintf(&b, "init: 骨架就绪\n  配置：%s\n  绑定：%s\n  代码角色纪律册：%s（单元测试是第一交付物）\n", cfgAbs, bindingPath, coderRules)
 	fmt.Fprintf(&b, "  claude：%s 形态；shell：%s\n", claudeForm, shell)
 	fmt.Fprintf(&b, "  可用 MCP（已写进 agent.mcp_allow，机器有什么挂什么）：%s\n", strings.Join(mcpNames, ", "))
 	fmt.Fprintf(&b, "  已装插件（可作子 agent 能力源）：%s\n", strings.Join(plugins, ", "))
+	if len(stacks) > 0 {
+		fmt.Fprintf(&b, "  项目栈（%s）：%s\n", strings.Join(stacks, "/"), strings.Join(stacks, "/"))
+	}
+	fmt.Fprintf(&b, "  项目子 agent（.claude/agents，格子会话经 Agent 工具用）：%s\n", agentGenSummary(generated, skipped))
 	b.WriteString("下一步（都由项目自己定，init 不预设）：\n")
 	b.WriteString("  1. 填绑定文件的排产路线（全绿定义 + 任务来源 + 后台启动方式）\n")
 	b.WriteString("  2. agent.model 选执行模型；team/agents 按需配规划/代码/文档等角色与各自纪律册\n")
 	b.WriteString("  3. autoloop -c autoloop.json validate  →  按绑定发车\n")
 	fmt.Print(b.String())
 	return nil
+}
+
+// scanStacks 识别项目技术栈：按特征文件判断，命中即返回标签。
+// 只做「最小必要」识别——栈标签只用于给子 agent 配对测试命令。
+func scanStacks(root string) []string {
+	var stacks []string
+	add := func(markers []string, tag string) {
+		for _, m := range markers {
+			if _, err := os.Stat(filepath.Join(root, m)); err == nil {
+				stacks = append(stacks, tag)
+				return
+			}
+		}
+	}
+	add([]string{"go.mod"}, "go")
+	add([]string{"package.json"}, "node")
+	add([]string{"pyproject.toml", "requirements.txt", "setup.py"}, "python")
+	add([]string{"Cargo.toml"}, "rust")
+	add([]string{"pom.xml", "build.gradle", "build.gradle.kts"}, "java")
+	return stacks
+}
+
+// stackTestCmd 各栈的单测命令——子 agent 纪律里「先写失败测试」的落点。
+var stackTestCmd = map[string]string{
+	"go":     "cd <module> && go test ./...",
+	"node":   "npm test",
+	"python": "pytest",
+	"rust":   "cargo test",
+	"java":   "mvn test",
+}
+
+// projectAgentBody 生成一个项目级子 agent 的正文：frontmatter + 最小纪律。
+// 最小 = 名字、一句职责、测试命令、勿越权；角色细则归项目自己改。
+func projectAgentBody(name, stack string) string {
+	testCmd, ok := stackTestCmd[stack]
+	if !ok {
+		testCmd = "按项目惯例跑测试"
+	}
+	desc := "实现最小可测改动"
+	if name == "reviewer" {
+		desc = "审查改动正确性与惯例一致性"
+	}
+	var b strings.Builder
+	b.WriteString("---\n")
+	fmt.Fprintf(&b, "name: %s\n", name)
+	fmt.Fprintf(&b, "description: %s（%s 项目）\n", desc, stack)
+	b.WriteString("---\n\n")
+	fmt.Fprintf(&b, "你是本项目的 %s 子 agent，由主会话或格子会话派发。\n\n", name)
+	b.WriteString("- 先读任务与相关代码再动手；改动最小化，不顺手重构。\n")
+	if name == "coder" {
+		fmt.Fprintf(&b, "- 单元测试是第一交付物：先写失败测试，再实现到 %s 通过。\n", testCmd)
+	} else {
+		b.WriteString("- 只报告可验证的问题，给文件与行号；不直接改代码。\n")
+	}
+	b.WriteString("- 错误显性上报，严禁吞掉或默认成功。\n")
+	return b.String()
+}
+
+// writeProjectAgents 把最小子 agent 写进 .claude/agents：已有文件一律跳过
+// （init 不覆盖项目已有配置）。返回生成与跳过的名字。
+func writeProjectAgents(agentDir string, stacks []string) (generated, skipped []string, err error) {
+	if len(stacks) == 0 {
+		return nil, nil, nil
+	}
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		return nil, nil, err
+	}
+	stack := stacks[0]
+	for _, name := range []string{"coder", "reviewer"} {
+		path := filepath.Join(agentDir, name+".md")
+		if _, err := os.Stat(path); err == nil {
+			skipped = append(skipped, name)
+			continue
+		}
+		if err := os.WriteFile(path, []byte(projectAgentBody(name, stack)), 0o644); err != nil {
+			return generated, skipped, err
+		}
+		generated = append(generated, name)
+	}
+	return generated, skipped, nil
+}
+
+// agentGenSummary 报告行：生成了什么、跳过了什么（跳过原因必须显性展示）。
+func agentGenSummary(generated, skipped []string) string {
+	parts := make([]string, 0, 2)
+	if len(generated) > 0 {
+		parts = append(parts, "生成 "+strings.Join(generated, "/"))
+	}
+	if len(skipped) > 0 {
+		parts = append(parts, "跳过已有 "+strings.Join(skipped, "/"))
+	}
+	if len(parts) == 0 {
+		return "未识别到技术栈，未生成"
+	}
+	return strings.Join(parts, "；")
 }
 
 type agentScaffold struct {
