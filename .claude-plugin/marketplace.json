@@ -1,0 +1,14 @@
+{
+  "name": "autoloop-local",
+  "description": "Local marketplace for the autoloop autonomous task-loop plugin",
+  "owner": {
+    "name": "Quin"
+  },
+  "plugins": [
+    {
+      "name": "autoloop",
+      "source": "./",
+      "description": "Autonomous task-loop driver (Go binary + thin skill)"
+    }
+  ]
+}
