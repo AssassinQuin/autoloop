@@ -18,18 +18,21 @@ import (
 const logTimeLayout = "2006-01-02 15:04:05"
 
 // Cell 是队列里的一格任务。
-// Kind: run（跑 cmd）/ agent（起一个全新短会话）/ refill（补格，驱动器内置验证）。
+// Kind: run（跑 cmd）/ agent（起一个全新短会话）/ refill（补格）/ retro（复盘）/
+// plan（拆解）——后三类是驱动器内置格，判级都在驱动器。
 // Status: pending/running/done/red/blocked——只有驱动器写。
 type Cell struct {
 	ID         string   `json:"id"`
 	Kind       string   `json:"kind"`
 	Title      string   `json:"title"`
-	Cmd        string   `json:"cmd"`             // run 类：要执行的命令
-	Brief      string   `json:"brief"`           // agent/refill 类：喂给短会话的任务说明
-	Verify     string   `json:"verify"`          // 验证命令；refill 格留空（驱动器内置判定）
-	TimeoutSec int      `json:"timeout_sec"`     // 0 取类缺省（run 3600 / agent 7200）
-	StopIf     string   `json:"stop_if"`         // 格子做完后跑；退出 0 整条循环停止
-	Model      string   `json:"model,omitempty"` // 模型逐格覆盖；空=用 agent.model，都空=不传
+	Cmd        string   `json:"cmd"`                 // run 类：要执行的命令
+	Brief      string   `json:"brief"`               // agent/refill/plan 类：喂给短会话的任务说明
+	Verify     string   `json:"verify"`              // 验证命令；refill/retro/plan 留空（判级在驱动器）
+	TimeoutSec int      `json:"timeout_sec"`         // 0 取类缺省（run 3600 / agent 7200）
+	StopIf     string   `json:"stop_if"`             // 格子做完后跑；退出 0 整条循环停止
+	Model      string   `json:"model,omitempty"`     // 模型逐格覆盖；空=按角色分层回落（worker/planner）
+	Decompose  bool     `json:"decompose,omitempty"` // 大任务标记：轮到前先插 plan 格拆解；plan 结论后由驱动器清除
+	PlanFor    string   `json:"plan_for,omitempty"`  // plan 格专用：被拆格的 id
 	Status     string   `json:"status"`
 	Retries    int      `json:"retries"`
 	Attempts   int      `json:"attempts,omitempty"` // 本格执行到的尝试数；queue add 重建格时归零重算
@@ -117,8 +120,8 @@ func LoadQueue(path string) (*Queue, error) {
 			if c.Verify == "" {
 				probs = append(probs, fmt.Sprintf("cell %s: run cell needs verify", c.ID))
 			}
-		case "agent", "refill", "retro":
-			// refill 的判据在驱动器（活格过线）；retro 的判据是会话正常结束——验证命令都可空
+		case "agent", "refill", "retro", "plan":
+			// refill 的判据在驱动器（活格过线）；retro/plan 的判据是会话正常结束——验证命令都可空
 		default:
 			probs = append(probs, fmt.Sprintf("cell %s: unknown kind %q", c.ID, c.Kind))
 		}

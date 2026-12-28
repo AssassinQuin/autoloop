@@ -65,11 +65,11 @@ func (q *Queue) BlockedHead() string {
 	return ""
 }
 
-// LiveCount 活格数：非 done、非 blocked、refill 与 retro 格不计（它们补/盘的是别的格）。
+// LiveCount 活格数：非 done、非 blocked、refill/retro/plan 格不计（它们补/盘/拆的是别的格）。
 func (q *Queue) LiveCount() int {
 	n := 0
 	for _, c := range q.Cells {
-		if c.Kind == "refill" || c.Kind == "retro" || c.Status == "done" || c.Status == "blocked" {
+		if c.Kind == "refill" || c.Kind == "retro" || c.Kind == "plan" || c.Status == "done" || c.Status == "blocked" {
 			continue
 		}
 		n++
@@ -127,10 +127,10 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		r.journal(cell, "infra", "unknown outcome kind "+oc.kind, oc.tools, oc.usage)
 		return "infra-2"
 	}
-	// 复盘格的 pass 在 journal 记 retro 类别，判级与 agent 格同源
+	// 复盘/拆解格的 pass 在 journal 记各自类别，判级与 agent 格同源
 	kind := oc.kind
-	if cell.Kind == "retro" && kind == "pass" {
-		kind = "retro"
+	if kind == "pass" && (cell.Kind == "retro" || cell.Kind == "plan") {
+		kind = cell.Kind
 	}
 	r.journal(cell, kind, note, oc.tools, oc.usage)
 	if oc.kind == "pass" || oc.kind == "cell-red" {
@@ -228,7 +228,7 @@ func (r *runner) insertRefill(selfExe string) bool {
 用 %s -c %s queue add --kind run|agent --cmd <命令> --verify <验证> --title <标题> [--brief <说明>] <id> 逐格加入队列（-c 给绝对路径：你的 cwd 是项目根）。
 补不出可补的格时走放弃通道（写明「无可补」），不要硬凑。`, r.cfg.MinWindow, selfExe, r.cfgAbsPath)
 	r.queue.Cells = append(r.queue.Cells, &Cell{ID: id, Kind: "refill", Title: "补格",
-		Brief: brief, Status: "pending"})
+		Brief: brief, Status: "pending", Model: r.cfg.Team.PlannerModel})
 	return true
 }
 
@@ -284,10 +284,80 @@ func (r *runner) insertRetro(selfExe string) bool {
 		r.queue.Retros+1, remaining, r.cfg.Binding, selfExe, r.cfgAbsPath,
 		r.renderPanel(), r.journalTail(40), selfExe, r.cfgAbsPath, selfExe, r.cfgAbsPath)
 	r.queue.Cells = append(r.queue.Cells, &Cell{ID: id, Kind: "retro", Title: "复盘",
-		Brief: brief, Status: "pending"})
+		Brief: brief, Status: "pending", Model: r.cfg.Team.PlannerModel})
 	r.queue.Retros++
 	r.retroArmed = false
 	return true
+}
+
+// planTarget 第一个带拆解标记的 pending 格的下标；同时已有活动 plan 格时返回 -1
+// （每格至多一个拆解会话在途）。返回 -1 表示无拆解需求。
+func (r *runner) planTarget() int {
+	for _, c := range r.queue.Cells {
+		if c.Kind == "plan" && (c.Status == "pending" || c.Status == "running" || c.Status == "red") {
+			return -1
+		}
+	}
+	for i, c := range r.queue.Cells {
+		if c.Kind != "refill" && c.Kind != "retro" && c.Kind != "plan" && c.Status == "pending" && c.Decompose {
+			return i
+		}
+	}
+	return -1
+}
+
+// insertPlan 在被拆格之前插一格 plan 内置格（规划模型）：会话读原格任务书，
+// 拆成带各自验证命令的子格、删原 pending 格；「拆不了」也是合法结论，原格照跑。
+func (r *runner) insertPlan(selfExe string) bool {
+	i := r.planTarget()
+	if i < 0 {
+		return false
+	}
+	target := r.queue.Cells[i]
+	planID := "plan-" + target.ID
+	for _, c := range r.queue.Cells {
+		if c.ID == planID { // 撞号（人工加过同名格）就不拆，原格按标记照跑
+			return false
+		}
+	}
+	brief := fmt.Sprintf(`## 拆解（目标格 %s）
+
+下面是一格大任务的任务书。判断它是否值得拆成更小的格；你的 cwd 在项目根。
+
+**目标格任务书**
+- 编号：%s
+- 标题：%s
+- 说明：%s
+- 验证命令：%s
+
+**获准的三件事**（只能做这三件）
+1. 把大任务拆成子格，逐个加进队列（子格 id 必须带前缀 %s-p1、%s-p2…顺序接续；每个子格必带自己的验证命令——拆分不降及格线）：
+   %s -c %s queue add --kind run|agent --cmd <命令> --verify <验证> --title <标题> [--brief <说明>] <id>
+2. 删掉原格（拆分接续时才删）：%s -c %s queue rm %s（只有 pending 删得掉）
+3. 改写路线文件（绑定文件，路径 %s，规则约束内）。
+
+**铁线**
+- 不碰任何格的状态字段——状态只有驱动器写。
+- 不改已写入格的 cmd/verify——验证命令一经写入即冻结。
+- 子格合起来必须覆盖原任务书的目标，不许缩水或夹带任务书之外的活。
+
+**结论**：「不值得拆」是合法结论（原格保留照跑，什么也不用做）。拆了什么、为什么，写在会话输出末尾，它会进报告。`,
+		target.ID, target.ID, target.Title, target.Brief, target.Verify,
+		target.ID, target.ID, selfExe, r.cfgAbsPath, selfExe, r.cfgAbsPath, target.ID, r.cfg.Binding)
+	plan := &Cell{ID: planID, Kind: "plan", Title: "拆解 " + target.ID,
+		Brief: brief, PlanFor: target.ID, Status: "pending", Model: r.cfg.Team.PlannerModel}
+	r.queue.Cells = append(r.queue.Cells[:i], append([]*Cell{plan}, r.queue.Cells[i:]...)...)
+	return true
+}
+
+// clearDecompose plan 格收口后摘掉目标格的拆解标记——每格至多拆一次，重启不重拆。
+func (r *runner) clearDecompose(plan *Cell) {
+	for _, c := range r.queue.Cells {
+		if c.ID == plan.PlanFor {
+			c.Decompose = false
+			return
+		}
+	}
 }
 
 // journalTail journal.jsonl 的末 n 行（复盘会话输入与定期报告共用）。
@@ -357,10 +427,10 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 			return outcome{kind: "pass", tail: tail, logPath: logPath}
 		}
 		return outcome{kind: "cell-red", tail: tail, logPath: logPath}
-	case "agent", "refill", "retro":
+	case "agent", "refill", "retro", "plan":
 		normalEnd, tail, logPath, tools, usage := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf)
-		// 复盘格没有放弃通道：「现状不改」是合法结论，GIVEUP 文件不当生死判据
-		if _, err := os.Stat(giveupPath); err == nil && cell.Kind != "retro" {
+		// 复盘/拆解格没有放弃通道：「现状不改/不值得拆」是合法结论，GIVEUP 文件不当生死判据
+		if _, err := os.Stat(giveupPath); err == nil && cell.Kind != "retro" && cell.Kind != "plan" {
 			gv, _ := os.ReadFile(giveupPath)
 			return outcome{kind: "giveup", tail: "giveup file present: " + lastLines(string(gv), 3), logPath: logPath, tools: tools, usage: usage}
 		}
@@ -492,6 +562,13 @@ func Run(ctx context.Context, cfgPath string) error {
 				}
 			}
 		}
+		// 拆解标记的格轮到之前先插 plan 格拆解（插在目标格之前，下一轮即跑）
+		if r.insertPlan(selfExe) {
+			if err := r.saveQueue(queuePath); err != nil {
+				r.needsAttention("queue-save", "拆解格入队后保存失败："+err.Error())
+				return err
+			}
+		}
 		cell := r.queue.Next()
 		if cell == nil {
 			r.needsAttention("queue-empty", "队列排空：全部完成或无可做格")
@@ -509,7 +586,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		oc := r.executeCell(ctx, cell, selfExe)
 		// 任何格跑完都重读合并——queue add 不只在会话里发生，人随时可以补格；
 		// 不重读则新格被下一次 save 覆盖丢失
-		isSession := cell.Kind == "agent" || cell.Kind == "refill"
+		isSession := cell.Kind == "agent" || cell.Kind == "refill" || cell.Kind == "retro" || cell.Kind == "plan"
 		if err := r.reloadMerged(queuePath, cell.ID); err != nil {
 			if isSession {
 				// 盘上状态可疑（写坏/被清）时停机——拿内存态覆盖会把补的格一起抹掉
@@ -545,6 +622,10 @@ func Run(ctx context.Context, cfgPath string) error {
 			}
 		} else if cell.Kind != "refill" {
 			r.lastRefillMiss = false // 有真格子可做，补格义务解除
+		}
+		if cell.Kind == "plan" && oc.kind == "pass" {
+			// 拆解收口即摘目标格标记（每格至多拆一次）；目标已被拆解会话删除时自然无操作
+			r.clearDecompose(cell)
 		}
 		stop := r.applyOutcome(cell, oc)
 		if err := r.saveQueue(queuePath); err != nil {

@@ -194,6 +194,9 @@ autoloop/
 9. 发版要有版本号、git 插件通道分发与更新、全平台免编译：单通道 = 插件仓库本身，bin/ 平台产物入库，版本只写 plugin.json（第 17 节）。（负责人 2026-12-28 拍板）
 10. 费用闸 `max_cost_usd`：队列累计成本触顶（美元）即停机，本格结论照常落盘、后续格不动，NEEDS-ATTENTION 记 `cost-cap`；0=关。（负责人 2026-12-28 晚批准——真实运行 token 分析后「优化 autoloop 流程」指令）
 11. 队列合并以盘为准删除：盘上消失的 id（`queue rm`）从内存移除，在跑格例外（save 时机 ≠ 被删）。（2026-12-28 真实项目循环实测暴露的复活 bug，随费用闸同批修复）
+12. 长任务大任务进一步拆分：拆解格机制（第 18 节），`queue add --decompose` 标记、驱动器插 plan 格拆分。（负责人 2026-12-28 指令）
+13. 模型分层与团队：分发/拆解/复盘用 `team.planner_model`，执行格用 `team.worker_model`，执行缺省回落 `agent.model`（第 18 节）。（负责人 2026-12-28 指令）
+14. 任务执行遵守工程纪律：设计模式、解耦、文件与函数单一职责——进 rules.md 通用层，不做驱动器闸门。（负责人 2026-12-28 指令）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 
@@ -280,6 +283,28 @@ autoloop/
 **实现落点（2026-12-28，提前落地部分发版机制）**：marketplace source 自此指向 `./dist/autoloop`（build.sh 的干净组装：无 src/workdir/运行时状态，实测缓存 47M→18M）；版本号只写在 plugin.json，`claude plugin marketplace update` + `claude plugin update` 按版本号快照到 `~/.claude/plugins/cache/autoloop-local/autoloop/<版本>/`，重启会话生效。build.sh 的 bin/ 副本用「临时文件 + mv」原子换 inode——macOS 对运行中可执行文件原地覆写会污染签名校验，之后经该路径的新 exec 一律 SIGKILL（当日更新插件实测踩坑）。
 
 **项目隔离（负责人 2026-12-28 定稿「用户级别插件，项目级别任务，所有信息保存在自己项目目录中，不提交 git」）**：①插件装 user 级——技能入口处处可见，发不发车由各项目自己决定；②任务层全项目级：`autoloop.json`、绑定文件、workdir（queue/journal/logs/锁）、驱动器二进制副本（钉在项目内如 `private/autoloop/bin/`）一律放本项目目录，绑定文件禁止引用其他仓库的 dist 路径或裸 `autoloop`——当日已断开各接入项目对本仓库 dist 的跨仓库引用；③这些项目内信息不入库：workdir 与各项目私目录（如 `private/`）由项目各自 gitignore，本仓库自己的 `autoloop.json` 亦入 ignore；不提交 git。
+
+## 18. 团队、模型分层与拆解（已实现，负责人 2026-12-28 三条指令）
+
+负责人指令原文：「长任务、大任务要进行进一步拆分」「任务分发、拆解、复盘要用更好模型，其他使用便宜模型，要有团队的概念」「任务执行中要注意设计模式，解耦，文件、函数单一」。三条落成一套机制：
+
+**团队与模型分层**：config 新 `team` 段，两键独立可选、缺席即关（回落现行 `agent.model` 口径）：
+
+- `planner_model`：**规划角色**——refill（分发）、plan（拆解）、retro（复盘）三类内置格，驱动器插入时写进格子的 `model` 字段。这三类动的都是「任务结构」（队列、路线、及格线周边），判断密度高，值得用好模型。
+- `worker_model`：**执行角色**——run / agent 格的缺省模型。选型优先级：格子自己的 `model`（逐格覆盖）> `team.worker_model` > `agent.model` > 不传。`agent.model` 保留兼容；两层同时配了以 `worker_model` 为准。
+- `status` 配了团队段才露出「团队」一行。模型名不硬编码，选型始终是配置的事。
+
+**拆解格（kind `plan`）**：大任务的确定性拆分入口，机制与复盘格同构，信任边界照抄第 15 节（模型提议、闸门裁决；不碰状态字段；只动 pending 格；不改已写入格的 cmd/verify）：
+
+- 标记：`queue add --decompose` 给格子打 `decompose` 标记（持久化，只收 run/agent 格）。「哪个任务大」是排产人的判断，驱动器不做体量猜测。
+- 触发：取格前扫描，第一个 pending 且带标记的格，在其之前插一格 `plan` 内置格；同时最多一格；`LiveCount` 不计 plan 格。plan 格跑完由驱动器清掉目标格的标记——每格至多拆一次，重启不重拆。
+- 会话输入：rules + 绑定全文（同所有格）+ 被拆格的任务书全文 + 拆分纪律（子格 id 必须带 `<原id>-pN` 前缀；每个子格必带自己的验证命令——拆分不降及格线）+ selfExe/配置路径 + journal 尾部。
+- 获准：`queue add` 加子格、`queue rm` 删原 pending 格（子命令侧仅 pending 放行）、改路线文件。**「拆不了/不值得拆」是合法结论**——原格保留照跑；拆了则删原格、子格接续。
+- 判级：正常结束即过（同 agent 格 verify 可空语义）；journal 记 `plan` 类别；无放弃通道；启动失败/无结果 JSON/超时按基础设施故障；计入成本账本；`max_attempts` 兜底。
+
+**执行工程纪律**：进 `rules.md`（每格会话注入的通用层），不做成驱动器闸门——代码质量是模型的判断，驱动器只管完成判定。三条：单一职责（一文件一事、一函数一事，函数长了先拆再写）；解耦（依赖调用方的抽象而不是具体实现，改一处不牵连别处；反向依赖即违规）；设计模式按项目现有惯例取用，不硬套新书。
+
+**实现落点**：`queue add --decompose`；plan 格插入在取格扫描处（`runner.go`），目标格标记清除在 plan 结论落盘后；`agent.go` 选型点加 `worker_model` 一层；refill/retro/plan 插入时写 `planner_model`。
 
 ## 来源
 

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格起一个全新 headless Claude 短会话；**一格是否完成只由该格声明的验证命令判定**，模型没有任何入口把格子标成完成。单一 Go 静态二进制，零第三方依赖。
 
-设计的唯一权威是 `docs/design.md`（17 节，含已裁决事项 §12 与来源）；改行为先对文档，文档没有的先问负责人再动代码。
+设计的唯一权威是 `docs/design.md`（18 节，含已裁决事项 §12 与来源）；改行为先对文档，文档没有的先问负责人再动代码。
 
 ## 命令
 
@@ -30,7 +30,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **queue.json 是唯一状态源**：`status/retries/history` 只有驱动器写；`queue` 子命令无状态入口。驱动器保存前全格重读合并，所以运行中 `queue add/rm` 是安全的。
 
-**refill / retro（`runcell.go`）**：活格不足 `min_window` 派 refill 格（不拦停，§12 裁决 1）；每完成 `retro_every` 格插 retro 复盘格（§15，缺省关）。两者都不计入活格数。
+**refill / retro / plan（`runcell.go`）**：活格不足 `min_window` 派 refill 格（不拦停，§12 裁决 1）；每完成 `retro_every` 格插 retro 复盘格（§15，缺省关）；带 `decompose` 标记的格轮到前插 plan 拆解格（§18，拆成带各自验证的子格或原格照跑）。三者都不计入活格数，插入时写 `team.planner_model`；执行格缺省模型选型 逐格 `model` > `team.worker_model` > `agent.model`（`agent.go`）。
 
 **通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。项目用它接系统通知、webhook 或每事件点的 git 自动同步（脚本放各项目 workdir，不入库）。
 

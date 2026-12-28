@@ -117,10 +117,13 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if len(cfg.Agent.DisallowedTools) > 0 {
 		cmd += " --disallowedTools " + strings.Join(cfg.Agent.DisallowedTools, ",")
 	}
-	// 模型选型：cell.Model 逐格覆盖 agent.model；都空则不传（行为与从前一致）。
-	// 模型名不硬编码——选什么模型是配置的事
+	// 模型选型：cell.Model 逐格覆盖；执行格缺省走 team.worker_model（团队分层），
+	// 再回落 agent.model；都空则不传（行为与从前一致）。模型名不硬编码——选什么模型是配置的事
 	if model := cell.Model; model == "" {
-		model = cfg.Agent.Model
+		model = cfg.Team.WorkerModel
+		if model == "" {
+			model = cfg.Agent.Model
+		}
 		if model != "" {
 			cmd += " --model " + model
 		}

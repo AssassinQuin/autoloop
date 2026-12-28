@@ -38,7 +38,8 @@ The driver is a single static Go binary built from `src/`; no Python and no thir
   "retro_every": 10,
   "max_retros": 20,
   "notify": "osascript -e 'display notification \"autoloop\"'",
-  "report_minutes": 30
+  "report_minutes": 30,
+  "team": {"planner_model": "<更强的模型>", "worker_model": "<更便宜的模型>"}
 }
 ```
 
@@ -46,6 +47,8 @@ The driver is a single static Go binary built from `src/`; no Python and no thir
 
 - **复盘格**（`retro_every` / `max_retros`）：每完成 N 格自动插一格复盘会话，只获准三件事——改写绑定（路线）文件、`queue add` 加 pending 格、`queue rm` 删 pending 格。复盘永远不能把任何格标成 done，改不了任何已写入格的验证命令。
 - **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report 事件点把一行 JSON（事件、格号、费用、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败不停循环，只记 journal。
+- **团队与模型分层**（`team`）：`planner_model` 给规划角色（补格/拆解/复盘），`worker_model` 给执行格缺省；选型优先级 格子 `model` > `worker_model` > `agent.model`。让贵的模型动任务结构，便宜的模型干执行。
+- **拆解格**：`queue add --decompose` 给大任务打标记——轮到执行前驱动器先派拆解会话，把大格拆成带各自验证命令的子格（`<原id>-pN`），「不值得拆」也是合法结论。每格至多拆一次。
 
 ## 故障处理
 

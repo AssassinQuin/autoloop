@@ -147,7 +147,7 @@ func TestRetroPromptHasNoGiveupNoVerify(t *testing.T) {
 	if strings.Contains(p, "放弃通道") {
 		t.Fatalf("retro prompt must not offer the giveup channel: %s", p)
 	}
-	if !strings.Contains(p, "无（复盘会话正常结束即过）") {
+	if !strings.Contains(p, "无（会话正常结束即过）") {
 		t.Fatalf("retro prompt should say no verify: %s", p)
 	}
 	agent := &Cell{ID: "a1", Kind: "agent", Title: "t", Brief: "b", Verify: "true"}
