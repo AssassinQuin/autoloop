@@ -187,6 +187,8 @@ autoloop/
 2. 权限模式由设计者按项目规则与目标选定并在报告里说明：`auto`（第 8 节）。
 3. 插件仓库 `autoloop`，位置 `~/code/personal/autoloop`，独立于本仓库；本文件建仓时随迁。
 4. 设计批准执行。旧机制（`.claude/skills/autonomous-mode`、`tools/league/taskpanel.py` 及其测试、机器上的 `.claude/settings.json` hook）在 Windows 验收通过前一律不动，通过后退役，删除前另列清单等确认。
+5. `max_attempts` 缺省 1000（按尝试计、重启续计；项目可在配置里改小）。
+6. 无人值守权限模式白名单固定为 `auto` / `acceptEdits` / `dontAsk` / `bypassPermissions`，本项目缺省用 `auto`；`validate` 对 `bypassPermissions` 出提醒不算失败。（5、6 为负责人 2026-12-28 会话内确认补记）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 
