@@ -136,6 +136,10 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 	if oc.kind == "pass" || oc.kind == "cell-red" {
 		r.consecutiveInfra = 0
 	}
+	// 费用闸（第 12 节已定项）：本格结论已落盘，累计触顶即停机——超了预算的每一格都在烧钱，先停人再议
+	if r.cfg.MaxCostUSD > 0 && r.queue.CostUSD >= r.cfg.MaxCostUSD {
+		return "cost-cap"
+	}
 	return ""
 }
 
@@ -506,7 +510,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		// 任何格跑完都重读合并——queue add 不只在会话里发生，人随时可以补格；
 		// 不重读则新格被下一次 save 覆盖丢失（Review C1 扩展到全部格子，评审2 R5）
 		isSession := cell.Kind == "agent" || cell.Kind == "refill"
-		if err := r.reloadMerged(queuePath); err != nil {
+		if err := r.reloadMerged(queuePath, cell.ID); err != nil {
 			if isSession {
 				// 盘上状态可疑（写坏/被清）时停机——拿内存态覆盖会把补的格一起抹掉
 				r.needsAttention("queue-reload", "格子跑完后重读队列失败："+err.Error())
@@ -591,7 +595,10 @@ func (r *runner) saveQueue(path string) error {
 
 // reloadMerged 从盘上重读队列并与内存合并：已有 id 以内存状态为准（status/retries 归驱动器），
 // 盘上多出来的 id（会话补的格）追加。Attempts 取两者较大值。
-func (r *runner) reloadMerged(path string) error {
+// 盘上消失的 id（queue rm 等人为删除）以盘为准从内存移除——否则内存态会把已删格复活
+// （2026-12-28 hachat 实测：删 blocked 格后重读又被存回来）；在跑格例外：它不在盘上
+// 是 save 时机问题，不是被删。
+func (r *runner) reloadMerged(path, runningID string) error {
 	disk, err := LoadQueue(path)
 	if err != nil {
 		return err
@@ -600,12 +607,21 @@ func (r *runner) reloadMerged(path string) error {
 	for _, c := range r.queue.Cells {
 		known[c.ID] = true
 	}
+	diskIDs := map[string]bool{}
 	for _, c := range disk.Cells {
+		diskIDs[c.ID] = true
 		if !known[c.ID] {
 			c.Status = "pending" // 外来格一律按待做处理——状态字段归驱动器
 			r.queue.Cells = append(r.queue.Cells, c)
 		}
 	}
+	kept := r.queue.Cells[:0]
+	for _, c := range r.queue.Cells {
+		if diskIDs[c.ID] || c.ID == runningID {
+			kept = append(kept, c)
+		}
+	}
+	r.queue.Cells = kept
 	if disk.Attempts > r.queue.Attempts {
 		r.queue.Attempts = disk.Attempts
 	}

@@ -315,6 +315,11 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Println("复盘：关")
 	}
+	if cfg.MaxCostUSD > 0 {
+		fmt.Printf("费用闸：累计 $%.2f 触顶停机（已花 $%.2f）\n", cfg.MaxCostUSD, q.CostUSD)
+	} else {
+		fmt.Println("费用闸：关")
+	}
 	if _, err := os.Stat(filepath.Join(cfg.Workdir, "NEEDS-ATTENTION.md")); err == nil {
 		fmt.Println("⚠ 存在 NEEDS-ATTENTION.md——先读它")
 	}

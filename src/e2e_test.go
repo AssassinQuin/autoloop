@@ -242,6 +242,60 @@ exit 0
 	}
 }
 
+func TestE2ECostCapStops(t *testing.T) {
+	// 费用闸端到端（第 12 节已定项）：累计成本 ≥ max_cost_usd 即停机——本格结论照常落盘，
+	// 后续格不动，NEEDS-ATTENTION 记 cost-cap。
+	dir := t.TempDir()
+	workdir := filepath.Join(dir, "workdir")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := buildDriver(t)
+	fake := filepath.Join(dir, "fake-claude")
+	body := `#!/bin/sh
+cat >/dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.0125,"usage":{"input_tokens":11,"output_tokens":22},"result":"ok"}'
+exit 0
+`
+	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("规则。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binding := filepath.Join(dir, "binding.md")
+	if err := os.WriteFile(binding, []byte("绑定。"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","max_cost_usd":0.01,"agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`,
+		workdir, binding, fake)
+	cfgPath := filepath.Join(dir, "autoloop.json")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeQueue(t, workdir, []*Cell{
+		{ID: "ag1", Kind: "agent", Title: "触顶格", Brief: "b", Verify: "true", Status: "pending"},
+		{ID: "ag2", Kind: "agent", Title: "不该跑", Brief: "b", Verify: "true", Status: "pending"},
+	})
+	code := runDriver(t, bin, cfgPath)
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	na, err := os.ReadFile(filepath.Join(workdir, "NEEDS-ATTENTION.md"))
+	if err != nil || !strings.Contains(string(na), "cost-cap") {
+		t.Fatalf("NEEDS-ATTENTION must record cost-cap: %v", err)
+	}
+	q := readQueue(t, workdir)
+	if q.CostUSD != 0.0125 {
+		t.Fatalf("only the first cell should bill: %v", q.CostUSD)
+	}
+	for _, c := range q.Cells {
+		if c.ID == "ag2" && c.Status != "pending" {
+			t.Fatalf("ag2 must stay pending, got %s", c.Status)
+		}
+	}
+}
+
 func TestE2EAThreeCellsComplete(t *testing.T) {
 	bin := buildDriver(t)
 	cfgPath, workdir, _ := e2eEnv(t, "")

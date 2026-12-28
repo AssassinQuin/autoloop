@@ -44,12 +44,13 @@ type Config struct {
 	MinWindow     int
 	MaxAttempts   int
 	MaxRetries    int
-	LessonsFile   string // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
-	RulesFile     string // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
-	RetroEvery    int    // 每完成 N 格插一格复盘（第 15 节）；0=关（缺省）。全部项目级配置，autoloop.json 里的键
-	MaxRetros     int    // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
-	Notify        string // 通知命令（第 16 节）；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
-	ReportMinutes int    // 定期进度报告墙钟间隔（分钟）；0=关
+	LessonsFile   string  // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
+	RulesFile     string  // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
+	RetroEvery    int     // 每完成 N 格插一格复盘（第 15 节）；0=关（缺省）。全部项目级配置，autoloop.json 里的键
+	MaxRetros     int     // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
+	Notify        string  // 通知命令（第 16 节）；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
+	ReportMinutes int     // 定期进度报告墙钟间隔（分钟）；0=关
+	MaxCostUSD    float64 // 费用闸（第 12 节已定项）：队列累计成本触顶（美元）即停机；0=关
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -83,6 +84,7 @@ type rawConfig struct {
 	MaxRetros     *int              `json:"max_retros"`
 	Notify        *string           `json:"notify"`
 	ReportMinutes *int              `json:"report_minutes"`
+	MaxCostUSD    *float64          `json:"max_cost_usd"`
 }
 
 type rawAgent struct {
@@ -125,7 +127,7 @@ func LoadConfig(path string) (Config, error) {
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
-		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true,
+		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true,
 	}
 	for k := range keys {
 		if !known[k] {
@@ -231,6 +233,13 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Sprintf("report_minutes: must be >= 0, got %d", *raw.ReportMinutes))
 		} else {
 			cfg.ReportMinutes = *raw.ReportMinutes
+		}
+	}
+	if raw.MaxCostUSD != nil {
+		if *raw.MaxCostUSD < 0 {
+			errs = append(errs, fmt.Sprintf("max_cost_usd: must be >= 0, got %g", *raw.MaxCostUSD))
+		} else {
+			cfg.MaxCostUSD = *raw.MaxCostUSD
 		}
 	}
 

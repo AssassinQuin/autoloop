@@ -174,7 +174,7 @@ func TestReloadMergedAddsForeignCellsAsPending(t *testing.T) {
 		{ID: "new1", Kind: "run", Cmd: "x", Verify: "true", Status: "pending"},
 		{ID: "bad", Kind: "run", Cmd: "x", Verify: "true", Status: "done"},
 	})
-	if err := r.reloadMerged(filepath.Join(r.workdir, "queue.json")); err != nil {
+	if err := r.reloadMerged(filepath.Join(r.workdir, "queue.json"), "a"); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.queue.Cells) != 3 {
@@ -191,6 +191,34 @@ func TestReloadMergedAddsForeignCellsAsPending(t *testing.T) {
 				t.Fatalf("foreign cell must be forced pending: %+v", c)
 			}
 		}
+	}
+}
+
+// TestReloadMergedDeletion：盘上删掉的格以盘为准从内存移除（queue rm 的格曾被内存态复活，
+// 2026-12-28 hachat 实测）；在跑格例外——它不在盘上是 save 时机，不是被删。
+func TestReloadMergedDeletion(t *testing.T) {
+	r := testRunner(t)
+	r.queue.Cells = []*Cell{
+		{ID: "keep", Kind: "run", Status: "done"},
+		{ID: "removed", Kind: "run", Status: "blocked"},
+		{ID: "running", Kind: "agent", Status: "running"},
+	}
+	writeQueue(t, r.workdir, []*Cell{
+		{ID: "keep", Kind: "run", Cmd: "x", Verify: "true", Status: "done"},
+	})
+	if err := r.reloadMerged(filepath.Join(r.workdir, "queue.json"), "running"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.queue.Cells) != 2 {
+		t.Fatalf("deleted cell should not resurrect: %d cells", len(r.queue.Cells))
+	}
+	for _, c := range r.queue.Cells {
+		if c.ID == "removed" {
+			t.Fatal("removed cell resurrected from memory state")
+		}
+	}
+	if r.queue.Cells[1].ID != "running" {
+		t.Fatalf("running cell must survive reload, got %s", r.queue.Cells[1].ID)
 	}
 }
 
