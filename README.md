@@ -28,6 +28,8 @@ The driver is a single static Go binary built from `src/`; no Python and no thir
   "min_window": 5,
   "max_attempts": 200,
   "max_retries": 3,
+  "verify_timeout_sec": 300,
+  "max_cost_usd": 50,
   "lessons_file": "work/lessons.md",
   "agent": {
     "cmd": "claude",
@@ -51,9 +53,11 @@ The driver is a single static Go binary built from `src/`; no Python and no thir
 可选能力（都不配即关）：
 
 - **复盘格**（`retro_every` / `max_retros`）：每完成 N 格自动插一格复盘会话，只获准三件事——改写绑定（路线）文件、`queue add` 加 pending 格、`queue rm` 删 pending 格。复盘永远不能把任何格标成 done，改不了任何已写入格的验证命令。
-- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report 事件点把一行 JSON（事件、格号、费用、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败不停循环，只记 journal。
+- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report / binary-swapped 事件点把一行 JSON（事件、格号、费用、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败不停循环，只记 journal。
+- **verify 闸门墙钟**（`verify_timeout_sec`）：验证命令的硬上限（秒，缺省 300）；超时是格子红，红因记 `verify timeout (limit X)` 与退出码红区分。
 - **agent 角色注册表与模型分层**（`agents`）：内置角色 `worker`（执行缺省）/ `planner`（补格/拆解/复盘缺省）各配一个 `model` 即完成分层——格子 `model` > 角色 `model` > `agent.model`。让贵的模型动任务结构，便宜的模型干执行。另可按项目自定义任意角色，每个角色是 `agent` 段的稀疏覆盖（模型、轮数、工具、墙钟预算……）外加 `rules_file` 专用纪律册；格子用 `queue add --agent <角色>` 指定。例：`coder` 配强模型全工具、`docs` 配中档模型+文风纪律册、`infra` 配低轮数。未知角色发车前当场拒。
 - **拆解格**：`queue add --decompose` 给大任务打标记——轮到执行前驱动器先派拆解会话，把大格拆成带各自验证命令的子格（`<原id>-pN`），「不值得拆」也是合法结论。每格至多拆一次。
+- **运行中热改**：autoloop.json 的运行参数键（费用闸/verify 上限/复盘节奏/通知/agents/mcp_allow）格边界热重载，免停改配；`autoloop version`、run 启动日志、每格提示词三处自报二进制的版本与 commit——排障以运行二进制自报为准。运行中二进制文件被换（重新构建/更新插件），格边界播报一次，停机后下次 run 生效。
 
 ## 故障处理
 
