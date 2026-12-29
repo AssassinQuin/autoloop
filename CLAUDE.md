@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格起一个全新 headless Claude 短会话；**一格是否完成只由该格声明的验证命令判定**，模型没有任何入口把格子标成完成。单一 Go 静态二进制，零第三方依赖。
 
-设计的唯一权威是 `docs/design.md`（18 节，含已裁决事项 §12 与来源）；改行为先对文档，文档没有的先问负责人再动代码。
+设计的唯一权威是 `docs/design.md`（19 节，含已裁决事项 §12 与来源）；改行为先对文档，文档没有的先问负责人再动代码。
 
 ## 命令
 
@@ -47,7 +47,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 - `src/` 零第三方依赖（go.mod 无 require）；无 Python；目标 5 平台 `CGO_ENABLED=0`（windows/amd64、darwin、linux 各 amd64/arm64）。
 - 文件读写一律 UTF-8、LF；提示词永远走 stdin 不走 argv；注释中文、报错英文。
 - 注释纪律：WHY 不复述 WHAT、禁补丁式叙事与日期戳（变更历史进 commit message）、测试注释三要素（测什么｜输入｜期望）。commit message 中文一句话，不放署名脚注。
-- `workdir/`、`autoloop.json`（根）、`dist/`、`bin/` 不入库。
+- `workdir/`、`autoloop.json`（根）、`dist-bin/`、根 `bin/` 不入库；`dist/autoloop` 组装产物与宿主双二进制入库随发（§17 裁决）。
 - **重建二进制用 `scripts/build.sh`，不要 `go build -o` 直覆 `dist/autoloop/bin/autoloop`**：构建脚本用临时文件 + `mv` 换 inode，因为驱动器可能正从这个路径跑着，原地覆写会被 macOS 签名校验 SIGKILL。
 - 权限模式白名单 `auto/acceptEdits/dontAsk/bypassPermissions`，缺省 `auto`；`permission_mode` 缺失拒绝启动。
 

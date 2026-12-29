@@ -407,10 +407,10 @@ ls "<旧 cache bin 目录>" 2>&1 | tee -a evidence/06-oldcache.txt   # 旧副本
 
 | 核对 | 命令 | 现状口径 |
 |---|---|---|
-| dist-bin 平台产物 | `ls dist/autoloop/dist-bin/` | 至少含 `windows-amd64/autoloop.exe`、`darwin-arm64/autoloop`、`linux-amd64/autoloop`（§17 名义三产物）；`scripts/build.sh` 现另产 `darwin-amd64`、`linux-arm64`，超集不算异常 |
+| dist-bin 平台产物 | `ls dist-bin/`（仓库根） | 至少含 `windows-amd64/autoloop.exe`、`darwin-arm64/autoloop`、`linux-amd64/autoloop`（§17 名义三产物）；`scripts/build.sh` 现另产 `darwin-amd64`、`linux-arm64`，超集不算异常；不入库，以本地构建为准 |
 | bin/ 布局 | `ls dist/autoloop/bin/` | §17 落地后应为启动脚本 `autoloop` + 三平台产物；落地方前为宿主二进制 + `autoloop.exe`（当前状态，如实记录） |
 | 禁 LFS | `git ls-files -s bin/ dist-bin/ \| head` | 模式应为 `100644`/`100755` 普通 blob；出现 `20000` 系（LFS 指针）即异常 |
-| 版本单一来源 | `cat .claude-plugin/plugin.json \| grep version` | `version`（当前 `0.1.0`）只在 plugin.json；marketplace.json 不写 version |
+| 版本单一来源 | `cat .claude-plugin/plugin.json \| grep version` | `version` 只在 plugin.json（以实值为准）；marketplace.json 不写 version |
 | tag 镜像 | `git tag -l "v*"` | §17 落地后应存在 `v<plugin.json version>`；落地前无 tag 属预期，记「未落地」 |
 
 ---

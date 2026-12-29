@@ -292,6 +292,8 @@ autoloop/
 
 **实现落点（2026-12-28，提前落地部分发版机制）**：marketplace source 自此指向 `./dist/autoloop`（build.sh 的干净组装：无 src/workdir/运行时状态，实测缓存 47M→18M）；版本号只写在 plugin.json，`claude plugin marketplace update` + `claude plugin update` 按版本号快照到 `~/.claude/plugins/cache/autoloop-local/autoloop/<版本>/`，重启会话生效。build.sh 的 bin/ 副本用「临时文件 + mv」原子换 inode——macOS 对运行中可执行文件原地覆写会污染签名校验，之后经该路径的新 exec 一律 SIGKILL（当日更新插件实测踩坑）。
 
+**bin/ 入库落地（2026-12-29，负责人确认宿主双二进制方案）**：`.gitignore` 裸 `bin/` 收窄为 `/bin/` 后，宿主双二进制（darwin + windows.exe）入库随 git 分发，远程 clone 即得 bin/，目标机免装 Go 的承诺成立；linux-amd64 产物仍只在本地 `dist-bin/` 不入库，`bin/autoloop` 启动脚本未做——名义三产物未齐，linux 目标机暂走自编译或手动放置。
+
 **项目隔离（负责人 2026-12-28 定稿「用户级别插件，项目级别任务，所有信息保存在自己项目目录中，不提交 git」）**：①插件装 user 级——技能入口处处可见，发不发车由各项目自己决定；②任务层全项目级：`autoloop.json`、绑定文件、workdir（queue/journal/logs/锁）、驱动器二进制副本（钉在项目内如 `private/autoloop/bin/`）一律放本项目目录，绑定文件禁止引用其他仓库的 dist 路径或裸 `autoloop`——当日已断开各接入项目对本仓库 dist 的跨仓库引用；③这些项目内信息不入库：workdir 与各项目私目录（如 `private/`）由项目各自 gitignore，本仓库自己的 `autoloop.json` 亦入 ignore；不提交 git。
 
 ## 18. 团队、模型分层与拆解（已实现，负责人 2026-12-28 三条指令）
