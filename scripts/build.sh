@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../src"
 mkdir -p ../dist/autoloop/bin ../dist-bin
 # 版本与 commit 经 ldflags 注入二进制：运行时 version 子命令/启动日志/每格提示词
 # 自报身份，模型与人都以二进制自报为准，不凭文件路径猜版本
-ver=$(python3 -c "import json;print(json.load(open('../.claude-plugin/plugin.json'))['version'])" 2>/dev/null || echo dev)
+ver=$(cd .. && go run ./scripts/version)
 hash=$(git rev-parse --short HEAD 2>/dev/null || echo none)
 for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
   goos=${target%%/*}

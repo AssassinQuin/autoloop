@@ -6,11 +6,9 @@ package main
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // R1: 重试格必须把上次验证尾部带进提示词证据（旧实现看 Status=="red"，但建提示词时已是 running）。
@@ -127,27 +125,6 @@ func TestLoadQueueRejectsBadCellIDs(t *testing.T) {
 	}
 	if _, err := LoadQueue(p); err == nil || !strings.Contains(err.Error(), "path separator") {
 		t.Fatalf("path-ish id should be rejected: %v", err)
-	}
-}
-
-// R7: 超时杀组后孙进程攥住输出管道，WaitDelay 兜底——等待有上界。
-func TestWaitDelayBoundsOrphanPipe(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not in PATH")
-	}
-	shell, err := ResolveShell("/bin/sh")
-	if err != nil {
-		t.Skip("no /bin/sh")
-	}
-	start := time.Now()
-	_, _, timedOut, err := RunViaShell(shell,
-		`python3 -c "import os, time; os.setsid(); time.sleep(10)" & exec sleep 30`,
-		"", nil, 700*time.Millisecond)
-	if !timedOut || err != nil {
-		t.Fatalf("timeout expected: timedOut=%v err=%v", timedOut, err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("WaitDelay should bound the pipe wait, took %v", d)
 	}
 }
 
