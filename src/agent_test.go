@@ -64,16 +64,20 @@ func agentCell() *Cell {
 }
 
 func TestExtractUsage(t *testing.T) {
-	// 成本账本取数：result 事件里的 total_cost_usd 与 usage 输入/输出 token；
-	// 键缺席或类型不对一律取零——用量是观测数据，缺了不影响完成判定
+	// 成本账本取数：result 事件里的 total_cost_usd 与 usage 输入/输出/缓存 token；
+	// 键缺席或类型不对一律取零——用量是观测数据，缺了不影响完成判定。
+	// 输入：usage 带全部五个键；期望：五个值都进 SessionUsage，缓存键缺席时为零
 	m := map[string]any{
 		"type":           "result",
 		"total_cost_usd": 0.5,
-		"usage":          map[string]any{"input_tokens": 10.0, "output_tokens": 20.0, "cache_read_input_tokens": 99.0},
+		"usage":          map[string]any{"input_tokens": 10.0, "output_tokens": 20.0, "cache_read_input_tokens": 99.0, "cache_creation_input_tokens": 77.0},
 	}
 	u := extractUsage(m)
 	if u.CostUSD != 0.5 || u.InputTokens != 10 || u.OutputTokens != 20 {
 		t.Fatalf("usage extraction broken: %+v", u)
+	}
+	if u.CacheReadInputTokens != 99 || u.CacheCreationInputTokens != 77 {
+		t.Fatalf("cache tokens must be observed (cross-cell hit rate depends on them): %+v", u)
 	}
 	if extractUsage(map[string]any{"type": "result"}) != (SessionUsage{}) {
 		t.Fatal("missing keys must yield zero usage")

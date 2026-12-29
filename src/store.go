@@ -42,7 +42,7 @@ type Cell struct {
 }
 
 // Queue 是 queue.json 的解析结果。Attempts 是驱动器执行尝试的总数，重启续计。
-// CostUSD/InputTokens/OutputTokens 是成本账本的累计（result 事件的用量；键缺席不计）。
+// CostUSD/InputTokens/OutputTokens 与缓存读写 token 是成本账本的累计（result 事件的用量；键缺席不计）。
 type Queue struct {
 	Cells        []*Cell `json:"cells"`
 	Attempts     int     `json:"attempts"`
@@ -50,6 +50,9 @@ type Queue struct {
 	CostUSD      float64 `json:"cost_usd,omitempty"`
 	InputTokens  int64   `json:"input_tokens,omitempty"`
 	OutputTokens int64   `json:"output_tokens,omitempty"`
+
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
 }
 
 // LoadQueue 读 queue.json；坏文件报出行号与原文片段，绝不静默当空队列。
@@ -182,6 +185,9 @@ type JournalEntry struct {
 	CostUSD      float64  `json:"cost_usd,omitempty"`   // 会话用量（成本账本）；run 格/旧条目缺席
 	InputTokens  int64    `json:"input_tokens,omitempty"`
 	OutputTokens int64    `json:"output_tokens,omitempty"`
+
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
 }
 
 // AppendJournal 追加一行流水；没有就建文件。

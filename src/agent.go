@@ -62,12 +62,14 @@ func ExtractResultEvent(out []byte) (map[string]any, bool) {
 
 // SessionUsage 是一次会话的用量观测（成本账本取数来源）。
 type SessionUsage struct {
-	CostUSD      float64
-	InputTokens  int64
-	OutputTokens int64
+	CostUSD                  float64
+	InputTokens              int64
+	OutputTokens             int64
+	CacheReadInputTokens     int64
+	CacheCreationInputTokens int64
 }
 
-// extractUsage 从 result 事件对象里取 total_cost_usd 与 usage 的输入/输出 token。
+// extractUsage 从 result 事件对象里取 total_cost_usd 与 usage 的输入/输出/缓存读写 token。
 // 键缺席或类型不对一律取零——用量是观测数据，不是判定数据，缺了不影响完成判定。
 func extractUsage(m map[string]any) SessionUsage {
 	var u SessionUsage
@@ -80,6 +82,12 @@ func extractUsage(m map[string]any) SessionUsage {
 		}
 		if v, ok := um["output_tokens"].(float64); ok {
 			u.OutputTokens = int64(v)
+		}
+		if v, ok := um["cache_read_input_tokens"].(float64); ok {
+			u.CacheReadInputTokens = int64(v)
+		}
+		if v, ok := um["cache_creation_input_tokens"].(float64); ok {
+			u.CacheCreationInputTokens = int64(v)
 		}
 	}
 	return u

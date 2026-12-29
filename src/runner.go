@@ -87,6 +87,8 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 	r.queue.CostUSD += oc.usage.CostUSD
 	r.queue.InputTokens += oc.usage.InputTokens
 	r.queue.OutputTokens += oc.usage.OutputTokens
+	r.queue.CacheReadInputTokens += oc.usage.CacheReadInputTokens
+	r.queue.CacheCreationInputTokens += oc.usage.CacheCreationInputTokens
 	note := strings.TrimSpace(oc.tail + " | " + oc.logPath)
 	switch oc.kind {
 	case "pass":
@@ -148,7 +150,8 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 
 func (r *runner) journal(cell *Cell, kind, note string, tools []string, usage SessionUsage) {
 	e := JournalEntry{Cell: cell.ID, Attempt: cell.Attempts, Kind: kind, Note: note, ToolsUsed: tools,
-		CostUSD: usage.CostUSD, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens}
+		CostUSD: usage.CostUSD, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
+		CacheReadInputTokens: usage.CacheReadInputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens}
 	if err := AppendJournal(r.workdir, e); err != nil && r.logf != nil {
 		r.logf("journal write failed: %v", err)
 	}
@@ -410,9 +413,15 @@ func (r *runner) renderPanel() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "面板（尝试 %d/%d，活格 %d，连续基础设施故障 %d）：\n",
 		r.queue.Attempts, r.cfg.MaxAttempts, r.queue.LiveCount(), r.consecutiveInfra)
-	if r.queue.CostUSD > 0 || r.queue.InputTokens > 0 || r.queue.OutputTokens > 0 {
-		fmt.Fprintf(&b, "成本账本：$%.4f（输入 %d tok，输出 %d tok）\n",
+	if r.queue.CostUSD > 0 || r.queue.InputTokens > 0 || r.queue.OutputTokens > 0 ||
+		r.queue.CacheReadInputTokens > 0 || r.queue.CacheCreationInputTokens > 0 {
+		line := fmt.Sprintf("成本账本：$%.4f（输入 %d tok，输出 %d tok",
 			r.queue.CostUSD, r.queue.InputTokens, r.queue.OutputTokens)
+		if r.queue.CacheReadInputTokens > 0 || r.queue.CacheCreationInputTokens > 0 {
+			line += fmt.Sprintf("，缓存读 %d / 缓存写 %d", r.queue.CacheReadInputTokens, r.queue.CacheCreationInputTokens)
+		}
+		line += "）\n"
+		fmt.Fprint(&b, line)
 	}
 	for _, c := range r.queue.Cells {
 		note := c.Note
