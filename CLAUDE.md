@@ -36,6 +36,8 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。项目用它接系统通知、webhook 或每事件点的 git 自动同步（脚本放各项目 workdir，不入库）。
 
+**配置热重载**：主循环每格边界重读 autoloop.json 合安全键（费用闸/verify 上限/复盘节奏/agents/mcp_allow），运行中改配置下一格生效，不再需要停→改→发车；启动期绑定键不热载，解析失败保留旧值。
+
 **锁与停机**：`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。
 
 **平台分叉**：`*_unix.go`/`*_windows.go` 成对——claude 解析（Windows 三形态：原生 exe / cmd 垫片经 cmd.exe / PATH）、pid 探测、路径处理。Windows 行为只能在那台机器上验收（§13.2，负责人执行）。

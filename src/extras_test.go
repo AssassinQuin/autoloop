@@ -17,7 +17,7 @@ import (
 func TestAgentExtraArgsPassthrough(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
 	cfg.Agent.ExtraArgs = []string{"--model", "glm-5.3", "--fallback-model", "glm-4"}
-	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil, "")
 	if !normal {
 		t.Fatal("setup should end normally")
 	}
@@ -73,7 +73,7 @@ func TestLiveLogFiltersThinkingTokens(t *testing.T) {
 			"{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"delta\":7}\n"+
 			"{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\"}]}}\n"+
 			"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\"}\n", "0")
-	normal, _, _, tools, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, tools, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil, "")
 	if !normal {
 		t.Fatal("stream with thinking tokens should end normally")
 	}
@@ -176,7 +176,7 @@ func TestQuietWarnDecision(t *testing.T) {
 func TestQuietWarnWiring(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
 	cfg.Agent.QuietMinutes = 30
-	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil, "")
 	if !normal {
 		t.Fatal("setup should end normally")
 	}

@@ -164,7 +164,7 @@ func TestQueueAddDecomposeFlag(t *testing.T) {
 
 func TestPlanPromptHasNoVerifyNoGiveup(t *testing.T) {
 	plan := &Cell{ID: "plan-big", Kind: "plan", Title: "拆解", Brief: "拆解说明"}
-	p := BuildPrompt("规则", "绑定", "", plan, 1, "", "/abs/autoloop", "/wd/GIVEUP-plan-big.md")
+	p := BuildPrompt("规则", "绑定", "", plan, 1, "", "/abs/autoloop", "/wd/GIVEUP-plan-big.md", "")
 	if strings.Contains(p, "放弃通道") {
 		t.Fatalf("plan prompt must not offer the giveup channel: %s", p)
 	}

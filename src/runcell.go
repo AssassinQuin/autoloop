@@ -50,11 +50,7 @@ func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass 
 		} else if cmdCode != 0 {
 			why = append(why, "run exit="+strconv.Itoa(cmdCode))
 		}
-		if verifyTimedOut {
-			why = append(why, "verify timed out")
-		} else if verifyCode != 0 {
-			why = append(why, "verify exit="+strconv.Itoa(verifyCode))
-		}
+		why = append(why, verifyFailNote(verifyTimedOut, verifyCode, verifyTimeout(cfg)))
 		tail = strings.Join(why, "; ") + "\n" + tail
 	}
 	verdict := "verify: FAIL"

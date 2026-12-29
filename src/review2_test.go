@@ -40,7 +40,7 @@ func TestResultMaxTurnsIsNotInfra(t *testing.T) {
 
 func TestAgentMaxTurnsEndsNormally(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":true,\"result\":\"hit turn limit\"}\n", "0")
-	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil, "")
 	if !normal {
 		t.Fatal("error_max_turns should be a normal end (cell goes to verify/red), not infra")
 	}

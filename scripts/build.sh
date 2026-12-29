@@ -14,7 +14,8 @@ for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; d
   dir="../dist/autoloop/dist-bin/$goos-$goarch"
   mkdir -p "$dir"
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
-    go build -trimpath -ldflags='-s -w' -o "$dir/$name" .
+    ver=$(python3 -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['version'])" 2>/dev/null || echo dev)
+    go build -trimpath -ldflags="-s -w -X main.driverVersion=$ver" -o "$dir/$name" .
   echo "built $goos-$goarch"
 done
 

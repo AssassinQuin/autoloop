@@ -203,6 +203,9 @@ autoloop/
 18. 初始化生成的子 agent 带 `autoloop-` 前缀（autoloop-coder / autoloop-reviewer）：与项目自己的子 agent 划清归属，仅 autoloop 循环的格子会话派发，普通会话不自动触发。（负责人 2026-12-28 指令「属于 autoloop-项目-类型 子agent 用于区分？仅我们 autoloop 来用？」）
 19. `team` 段退役，模型分层收敛进 `agents` 注册表内置角色 worker/planner（一处表达，删糖衣层）；init 的子 agent 种子改插件模板数据（templates/agents/，占位替换），种子正文兜底内置；绑定模板铺标准流程约定（decompose 拆解、复盘回灌落点、分层配法）。（负责人 2026-12-28 指令「按推荐做①③：team 段退役 + init 模板化 + 标准流程绑定模板」）
 20. verify 墙钟可配：顶层 `verify_timeout_sec`（秒，正整数，缺省 300）——agent/run 格 verify 闸门共用；stopIf 快检维持 300s。起因：B 类两遍幂等验收 ≥860s，写死 300s 数学上不可能过（b3-3 giveup 实证）。（负责人 2026-12-29 授权自主修复）
+21. verify 红因显性化：超时红记 `verify timeout (limit X)`，与退出码红区分——裸 exit=-1 与真失败同码曾把可配性问题伪装成普通红格，三连红才挖出根因。（2026-12-29 流程复盘裁决）
+22. 运行参数快照进每格提示词：verify 上限、费用闸百分比、驱动器版本随提示词注入——格子判断红因与预算以发车时点参数为准，不凭过期 journal 认知行动（attempt-4 凭旧认知 giveup 实证）。（2026-12-29 流程复盘裁决）
+23. 配置热重载：格边界重读 autoloop.json 的安全键（费用闸/verify 上限/复盘节奏/复盘上限/补格窗口/通知/agents 注册表/mcp_allow），启动期绑定键（cmd/workdir/binding/权限模式）不热载；解析失败保留旧值记驱动器日志，不停机。角色校验仍由 spawn 时检查兜底。（2026-12-29 流程复盘裁决）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 

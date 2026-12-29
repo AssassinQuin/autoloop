@@ -18,7 +18,7 @@ func PromptPrefix(rules, binding string) string {
 // BuildPrompt 组装一次短会话的完整提示词。
 // lessons 非空时插在 binding 之后、本格任务之前（踩坑回灌段）；空则整段缺席。
 // lastFail 非空时进末段（上次失败的验证尾部与日志尾），空则整段缺席。
-func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFail string, selfExe string, giveupPath string) string {
+func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFail string, selfExe string, giveupPath string, runtimeNote string) string {
 	// 复盘/拆解格两处不同：无验证命令（会话正常结束即过）；无放弃通道
 	//（「现状不改/不值得拆」是合法结论，GIVEUP 文件对它们不生效）
 	verifyLine := "- 验证命令：" + cell.Verify
@@ -43,6 +43,9 @@ func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFa
 	}
 	if lastFail != "" {
 		task += "\n\n## 上次失败\n\n" + lastFail
+	}
+	if runtimeNote != "" {
+		task += "\n\n## 运行参数快照（发车时点，判断红因与预算以此为准）\n\n" + runtimeNote
 	}
 	head := PromptPrefix(rules, binding)
 	if lessons != "" {

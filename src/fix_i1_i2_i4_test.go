@@ -66,7 +66,7 @@ func q(s string) string { return "\"" + s + "\"" }
 func TestAgentIsErrorIsInfra(t *testing.T) {
 	// 结果带 is_error:true（API/登录态故障）= 基础设施故障，不是格子红
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"is_error\":true,\"result\":\"api overloaded\"}\n", "0")
-	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil)
+	normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil, "")
 	if normal {
 		t.Fatal("is_error:true must not count as a normal end (it would burn cell retries)")
 	}

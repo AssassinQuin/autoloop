@@ -7,6 +7,9 @@ import (
 	"os"
 )
 
+// driverVersion 由 build.sh 从 plugin.json 注入；go build 直编时为 dev。
+var driverVersion = "dev"
+
 // cfgPath 是全局配置路径，由 -c 指定，缺省当前目录的 autoloop.json。
 var cfgPath = "autoloop.json"
 

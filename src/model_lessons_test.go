@@ -44,7 +44,7 @@ func TestModelSelection(t *testing.T) {
 		cfg.Agent.Model = agentModel
 		cell := agentCell()
 		cell.Model = cellModel
-		normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, cell, 1, "", selfExe, nil)
+		normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, cell, 1, "", selfExe, nil, "")
 		if !normal {
 			t.Fatal("setup should end normally")
 		}
@@ -80,7 +80,7 @@ func TestConfigModelAndLessonsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("model/lessons_file must parse: %v", err)
 	}
-	if cfg.Agent.Model != "glm-5.3" || cfg.LessonsFile != filepath.Join(filepath.Dir(p), "lessons.md") {
+	if cfg.Agent.Model != "glm-5.3" || cfg.LessonsFile != filepath.Join(filepath.Dir(p), "lessons.md", "") {
 		t.Fatalf("fields lost: model=%q lessons=%q", cfg.Agent.Model, cfg.LessonsFile)
 	}
 }
@@ -91,7 +91,7 @@ func TestLessonsInjection(t *testing.T) {
 	cell := &Cell{ID: "c9", Kind: "agent", Title: "t", Brief: "b", Verify: "v"}
 
 	// 无 lessons：整段缺席，prompt 与现状逐字一致
-	none := BuildPrompt("RULES", "BINDING", "", cell, 1, "", "/exe", "/gv")
+	none := BuildPrompt("RULES", "BINDING", "", cell, 1, "", "/exe", "/gv", "")
 	if strings.Contains(none, "前格踩坑") {
 		t.Fatalf("empty lessons must leave the prompt untouched:\n%s", none)
 	}
@@ -100,7 +100,7 @@ func TestLessonsInjection(t *testing.T) {
 	}
 
 	// 有 lessons：插在 binding 之后、本格任务之前
-	yes := BuildPrompt("RULES", "BINDING", "坑一：别裸跑 rm", cell, 1, "", "/exe", "/gv")
+	yes := BuildPrompt("RULES", "BINDING", "坑一：别裸跑 rm", cell, 1, "", "/exe", "/gv", "")
 	iBind := strings.Index(yes, "BINDING")
 	iLess := strings.Index(yes, "## 前格踩坑（每格初始化必读）")
 	iTask := strings.Index(yes, "## 本格任务")
@@ -115,7 +115,7 @@ func TestLessonsInjection(t *testing.T) {
 func TestLessonsTruncationKeepsTail(t *testing.T) {
 	body := "HEADMARK" + strings.Repeat("x", 200) + strings.Repeat("m", 5000) +
 		strings.Repeat("y", 200) + "TAILMARK"
-	p := filepath.Join(t.TempDir(), "lessons.md")
+	p := filepath.Join(t.TempDir(), "lessons.md", "")
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -129,13 +129,13 @@ func TestLessonsTruncationKeepsTail(t *testing.T) {
 	if strings.Contains(got, "HEADMARK") {
 		t.Fatal("head (older lessons) must be dropped")
 	}
-	if got := loadLessons(filepath.Join(t.TempDir(), "absent.md")); got != "" {
+	if got := loadLessons(filepath.Join(t.TempDir(), "absent.md", "")); got != "" {
 		t.Fatalf("missing file must yield empty, got %q", got)
 	}
 	if got := loadLessons(""); got != "" {
 		t.Fatalf("unconfigured must yield empty, got %q", got)
 	}
-	empty := filepath.Join(t.TempDir(), "empty.md")
+	empty := filepath.Join(t.TempDir(), "empty.md", "")
 	if err := os.WriteFile(empty, []byte("  \n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -147,12 +147,12 @@ func TestLessonsTruncationKeepsTail(t *testing.T) {
 // 每 spawn 现读：格子运行中改坑本，下一个格子立即生效（不要求重启驱动器）。
 func TestLessonsFreshPerSpawn(t *testing.T) {
 	cfg, selfExe := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
-	lp := filepath.Join(cfg.Workdir, "lessons.md")
+	lp := filepath.Join(cfg.Workdir, "lessons.md", "")
 	if err := os.WriteFile(lp, []byte("坑v1：先跑 preflight"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg.LessonsFile = lp
-	if normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil); !normal {
+	if normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", selfExe, nil, ""); !normal {
 		t.Fatal("setup should end normally")
 	}
 	p1, err := os.ReadFile(cfg.Env["PROMPT_OUT"])
@@ -162,7 +162,7 @@ func TestLessonsFreshPerSpawn(t *testing.T) {
 	if err := os.WriteFile(lp, []byte("坑v2：改用 stream-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 2, "", selfExe, nil); !normal {
+	if normal, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 2, "", selfExe, nil, ""); !normal {
 		t.Fatal("setup should end normally")
 	}
 	p2, err := os.ReadFile(cfg.Env["PROMPT_OUT"])
@@ -189,7 +189,7 @@ func TestRulesFileConfigField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rules_file must parse: %v", err)
 	}
-	if cfg.RulesFile != filepath.Join(filepath.Dir(p), "my/rules.md") {
+	if cfg.RulesFile != filepath.Join(filepath.Dir(p), "my/rules.md", "") {
 		t.Fatalf("rules_file lost: %q", cfg.RulesFile)
 	}
 
@@ -198,7 +198,7 @@ func TestRulesFileConfigField(t *testing.T) {
 	if _, err := readRulesAt(run.RulesFile, selfExe); err != nil {
 		t.Fatalf("fallback must resolve exe-relative rules.md: %v", err)
 	}
-	alt := filepath.Join(t.TempDir(), "my-rules.md")
+	alt := filepath.Join(t.TempDir(), "my-rules.md", "")
 	if err := os.WriteFile(alt, []byte("规则来自配置字段"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestRulesFileConfigField(t *testing.T) {
 	// 会话提示词确实吃到配置的规则
 	run2, selfExe2 := fakeEnv(t, "{\"type\":\"result\",\"result\":\"ok\"}\n", "0")
 	run2.RulesFile = alt
-	if normal, _, _, _, _ := RunAgentCell(context.Background(), run2, agentCell(), 1, "", selfExe2, nil); !normal {
+	if normal, _, _, _, _ := RunAgentCell(context.Background(), run2, agentCell(), 1, "", selfExe2, nil, ""); !normal {
 		t.Fatal("setup should end normally")
 	}
 	prompt, err := os.ReadFile(run2.Env["PROMPT_OUT"])

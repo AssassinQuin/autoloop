@@ -439,7 +439,12 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 		}
 		return outcome{kind: "cell-red", tail: tail, logPath: logPath}
 	case "agent", "refill", "retro", "plan":
-		normalEnd, tail, logPath, tools, usage := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf)
+		runtimeNote := fmt.Sprintf("- verify 闸门上限：%s", verifyTimeout(r.cfg))
+		if r.cfg.MaxCostUSD > 0 {
+			runtimeNote += fmt.Sprintf("\n- 费用闸：$%.2f 触顶停机（已花 $%.2f，%.0f%%）", r.cfg.MaxCostUSD, r.queue.CostUSD, r.queue.CostUSD/r.cfg.MaxCostUSD*100)
+		}
+		runtimeNote += "\n- 驱动器版本：" + driverVersion
+		normalEnd, tail, logPath, tools, usage := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf, runtimeNote)
 		// 复盘/拆解格没有放弃通道：「现状不改/不值得拆」是合法结论，GIVEUP 文件不当生死判据
 		if _, err := os.Stat(giveupPath); err == nil && cell.Kind != "retro" && cell.Kind != "plan" {
 			gv, _ := os.ReadFile(giveupPath)
@@ -472,10 +477,10 @@ func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (bool, string) {
 	if root == "" {
 		root = "."
 	}
-	out, code, _, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(r.cfg.Env), verifyTimeout(r.cfg))
+	out, code, timedOut, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(r.cfg.Env), verifyTimeout(r.cfg))
 	tail := lastLines(string(out), 20)
-	if code != 0 {
-		return false, fmt.Sprintf("verify exit=%d\n%s", code, tail)
+	if code != 0 || timedOut {
+		return false, verifyFailNote(timedOut, code, verifyTimeout(r.cfg)) + "\n" + tail
 	}
 	return true, tail
 }
@@ -541,6 +546,10 @@ func Run(ctx context.Context, cfgPath string) error {
 		r.logf("清除旧 NEEDS-ATTENTION.md")
 	}
 	for {
+		// 格边界热重载安全键：运行中改 autoloop.json 下一格生效，不再需要停→改→发车
+		if err := reloadHot(&r.cfg, r.cfgAbsPath); err != nil {
+			r.logf("config hot-reload skipped, keeping previous values: %v", err)
+		}
 		if reason := r.stopFilePresent(); reason != "" {
 			r.needsAttention(reason, "STOP 文件出现，负责人请求停止")
 			return nil

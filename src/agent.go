@@ -89,7 +89,7 @@ func extractUsage(m map[string]any) SessionUsage {
 // 出错细节进 tail，日志落盘。轮数用满（exit 1+结果）也是 normalEnd——那是格子红。
 // tools 是本次会话用过的工具名（去重、保序）供审计；usage 是会话用量（成本账本）；
 // logf 可为 nil（驱动器日志出口）。
-func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any)) (normalEnd bool, tail string, logPath string, tools []string, usage SessionUsage) {
+func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any), runtimeNote string) (normalEnd bool, tail string, logPath string, tools []string, usage SessionUsage) {
 	shell, err := ResolveShell(cfg.Shell)
 	if err != nil {
 		return false, "shell resolve: " + err.Error(), "", nil, SessionUsage{}
@@ -105,7 +105,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	giveupPath := filepath.Join(cfg.Workdir, "GIVEUP-"+cell.ID+".md")
 	// 踩坑本每次 spawn 现读——格子运行中改了坑本，下一个格子初始化就生效
-	prompt := BuildPrompt(string(rules), string(binding), loadLessons(cfg.LessonsFile), cell, attempt, lastFail, selfExe, giveupPath)
+	prompt := BuildPrompt(string(rules), string(binding), loadLessons(cfg.LessonsFile), cell, attempt, lastFail, selfExe, giveupPath, runtimeNote)
 
 	// stream-json + verbose：边跑边吐 JSONL 事件，驱动器实时写 live log——
 	// 旧的 --output-format json 攒到最后才出结果，tail 的人全程看不到格内推进

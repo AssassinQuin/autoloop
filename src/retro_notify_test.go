@@ -143,7 +143,7 @@ func TestRetroInfraNotRed(t *testing.T) {
 
 func TestRetroPromptHasNoGiveupNoVerify(t *testing.T) {
 	retro := &Cell{ID: "retro-1", Kind: "retro", Title: "复盘", Brief: "复盘说明"}
-	p := BuildPrompt("规则", "绑定", "", retro, 1, "", "/abs/autoloop", "/wd/GIVEUP-retro-1.md")
+	p := BuildPrompt("规则", "绑定", "", retro, 1, "", "/abs/autoloop", "/wd/GIVEUP-retro-1.md", "")
 	if strings.Contains(p, "放弃通道") {
 		t.Fatalf("retro prompt must not offer the giveup channel: %s", p)
 	}
@@ -151,7 +151,7 @@ func TestRetroPromptHasNoGiveupNoVerify(t *testing.T) {
 		t.Fatalf("retro prompt should say no verify: %s", p)
 	}
 	agent := &Cell{ID: "a1", Kind: "agent", Title: "t", Brief: "b", Verify: "true"}
-	p = BuildPrompt("规则", "绑定", "", agent, 1, "", "/abs/autoloop", "/wd/GIVEUP-a1.md")
+	p = BuildPrompt("规则", "绑定", "", agent, 1, "", "/abs/autoloop", "/wd/GIVEUP-a1.md", "")
 	if !strings.Contains(p, "放弃通道") || !strings.Contains(p, "- 验证命令：true") {
 		t.Fatal("agent prompt must keep verify and giveup lines")
 	}
@@ -259,7 +259,7 @@ func TestNeedsAttentionSendsStopped(t *testing.T) {
 	if ev.Event != "stopped" || ev.Reason != "max_retries" || ev.Panel == "" {
 		t.Fatalf("stopped payload wrong: %+v", ev)
 	}
-	if _, err := os.Stat(filepath.Join(r.workdir, "NEEDS-ATTENTION.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(r.workdir, "NEEDS-ATTENTION.md", "")); err != nil {
 		t.Fatalf("needsAttention must still write the file: %v", err)
 	}
 }

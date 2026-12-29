@@ -399,3 +399,33 @@ func verifyTimeout(c Config) time.Duration {
 	}
 	return 300 * time.Second
 }
+
+// verifyFailNote verify 红的机器可读原因行：超时必带闸门上限值——
+// 裸 exit=-1 与真失败同码，红因得靠侦探挖（真实项目两遍幂等验收三连红实证）。
+func verifyFailNote(timedOut bool, code int, limit time.Duration) string {
+	if timedOut {
+		return fmt.Sprintf("verify timeout (limit %s)", limit)
+	}
+	return fmt.Sprintf("verify exit=%d", code)
+}
+
+// reloadHot 格边界热重载：只合安全键——逐格现读的字段（费用闸/verify 上限/复盘
+// 节奏/补格窗口/通知/角色注册表/mcp 白名单）。启动期绑定键（cmd/workdir/binding/
+// 权限模式）保持原值，热载不碰。配置解析失败返回错误，调用方保留旧值继续跑
+// ——热载失败降级为「本次 run 不热载」，不算故障不停机。
+func reloadHot(cfg *Config, path string) error {
+	fresh, err := LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	cfg.MaxCostUSD = fresh.MaxCostUSD
+	cfg.VerifyTimeout = fresh.VerifyTimeout
+	cfg.RetroEvery = fresh.RetroEvery
+	cfg.MaxRetros = fresh.MaxRetros
+	cfg.MinWindow = fresh.MinWindow
+	cfg.Notify = fresh.Notify
+	cfg.ReportMinutes = fresh.ReportMinutes
+	cfg.Agents = fresh.Agents
+	cfg.Agent.MCPAllow = fresh.Agent.MCPAllow
+	return nil
+}
