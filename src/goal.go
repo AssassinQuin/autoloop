@@ -15,6 +15,8 @@ import (
 )
 
 type GoalConfig struct {
+	TaskChecks map[string]string `json:"task_checks,omitempty"`
+	Review     *ReviewConfig     `json:"review,omitempty"`
 	Objective  string            `json:"objective"`
 	Verify     string            `json:"verify"`
 	Checks     map[string]string `json:"checks"`
@@ -47,7 +49,7 @@ func (g *GoalConfig) validate() error {
 			return fmt.Errorf("goal.checks: empty check name or command")
 		}
 	}
-	return nil
+	return g.validateWorkflow()
 }
 
 // 验收待办与格子通过同一次存盘。进程中断后先补验收，不重复发车或重复累计停滞次数。
@@ -76,7 +78,7 @@ func (r *runner) bindGoal() error {
 			if c.Kind == "plan" && c.Verify == "" && c.Agent == "" {
 				continue
 			}
-			if c.Kind == "agent" && g.hasCheck(c.Verify) {
+			if c.Kind == "agent" && g.hasCheck(c.Verify) && g.Spec.validStage(c) {
 				continue
 			}
 			return fmt.Errorf("unexpected task in goal queue: %s", c.ID)
@@ -122,6 +124,7 @@ type goalPlan struct {
 		Title string `json:"title"`
 		Brief string `json:"brief"`
 		Agent string `json:"agent"`
+		Type  string `json:"type"`
 		Check string `json:"check"`
 	} `json:"tasks"`
 }
@@ -139,17 +142,29 @@ func (r *runner) acceptGoalPlan(message string) (string, error) {
 	g := r.queue.Goal
 	var tasks []*Cell
 	for i, t := range plan.Tasks {
+		if len(g.Spec.TaskChecks) > 0 {
+			key, ok := g.Spec.TaskChecks[t.Type]
+			if !ok || (t.Check != "" && t.Check != key) {
+				return "", fmt.Errorf("task %d needs a configured type and its matching check", i+1)
+			}
+			t.Check = key
+		} else if t.Type != "" {
+			return "", fmt.Errorf("unexpected task type")
+		}
 		if t.Check == "" && len(g.Spec.Checks) == 1 && g.Spec.Checks["final"] != "" {
 			t.Check = "final"
 		}
 		if t.Agent == "" {
 			t.Agent = "worker"
 		}
+		if v := g.Spec.Review; v != nil && (t.Agent == v.Agent || t.Agent == "planner") {
+			return "", fmt.Errorf("task %d needs a development role", i+1)
+		}
 		cmd, ok := g.Spec.Checks[t.Check]
 		if !ok || !RoleKnown(r.cfg, t.Agent) || strings.TrimSpace(t.Title) == "" || strings.TrimSpace(t.Brief) == "" {
 			return "", fmt.Errorf("task %d needs a title, brief, registered agent and configured check", i+1)
 		}
-		tasks = append(tasks, &Cell{ID: fmt.Sprintf("goal-%d-%d", g.Rounds, i+1), Kind: "agent", Agent: t.Agent, Title: t.Title, Brief: t.Brief, Verify: cmd, Status: "pending"})
+		tasks = append(tasks, &Cell{TaskType: t.Type, ID: fmt.Sprintf("goal-%d-%d", g.Rounds, i+1), Kind: "agent", Agent: t.Agent, Title: t.Title, Brief: t.Brief, Verify: cmd, Status: "pending"})
 	}
 	r.queue.Cells = append(r.queue.Cells, tasks...)
 	return clipEvidence(plan.Reason), nil
@@ -159,6 +174,13 @@ func (r *runner) nextGoalPlan() {
 	g := r.queue.Goal
 	g.Rounds++
 	checks, _ := json.Marshal(g.Spec.Checks)
+	field := `"check":"验收项名称"`
+	policy := "可用阶段验收项（名称到命令）：" + string(checks)
+	if len(g.Spec.TaskChecks) > 0 {
+		types, _ := json.Marshal(g.Spec.TaskChecks)
+		field = `"type":"任务类型"`
+		policy = "必须按实际任务选择 type，省略 check，由驱动器按类型决定专项检查：" + string(types)
+	}
 	var recent strings.Builder
 	cells := r.queue.Cells
 	if len(cells) > 10 {
@@ -173,9 +195,12 @@ func (r *runner) nextGoalPlan() {
 最近任务：
 %s
 可用角色：%s
-可用阶段验收项（名称到命令）：%s
-只返回一个 JSON 对象，不加 Markdown。reason 说明依据与策略变化，tasks 放 1 到 6 个按顺序执行的任务。每项选已注册角色和验收项名称，不能直接给命令。
-{"reason":"决策原因","tasks":[{"title":"阶段目标","brief":"交付物与边界","agent":"worker","check":"验收项名称"}]}`, g.panel(), g.Spec.Verify, g.Evidence, recent.String(), roleRoutes(r.cfg), checks)
+%s
+只返回一个 JSON 对象，不加 Markdown。reason 说明依据与策略变化，tasks 放 1 到 6 个按顺序执行的任务。每项选已注册角色，遵循上述检查规则，不能直接给命令。
+{"reason":"决策原因","tasks":[{"title":"阶段目标","brief":"交付物与边界","agent":"worker",%s}]}`, g.panel(), g.Spec.Verify, g.Evidence, recent.String(), roleRoutes(r.cfg), policy, field)
+	if v := g.Spec.Review; v != nil {
+		brief += "\n每项只安排一次开发，不得指派 planner 或 " + v.Agent + "。专项测试、独立审阅、修订、复审、回归由驱动器自动调度，禁止自行合并或推送。"
+	}
 	r.queue.Cells = append(r.queue.Cells, &Cell{ID: fmt.Sprintf("goal-plan-%d", g.Rounds), Title: "目标规划", Brief: brief, Kind: "plan", Status: "pending"})
 }
 
@@ -236,6 +261,10 @@ func (r *runner) evaluateGoal(ctx context.Context) error {
 			}
 		}
 	}
+	if g.Spec.Review != nil && g.PendingCheck != "baseline" {
+		// 同分时只为首次通过审阅及回归的快照记一次进展。
+		progress = progress || r.newApproval(g.PendingCheck)
+	}
 	g.Achieved = code == 0
 	g.Evidence = fmt.Sprintf("exit=%d %s", code, evidence)
 	if g.PendingCheck != "baseline" && !g.Achieved {
@@ -275,6 +304,22 @@ func (r *runner) prepareGoal(ctx context.Context, path string) (bool, error) {
 	g := r.queue.Goal
 	evaluating := g.PendingCheck != ""
 	if evaluating {
+		if g.Spec.Review != nil && g.PendingCheck != "baseline" {
+			snap, err := r.snapshot(ctx)
+			if err != nil {
+				return true, err
+			}
+			approved := false
+			for _, c := range r.queue.Cells {
+				if c.ID == g.PendingCheck && c.ReviewOf != "" && c.Status == "done" && c.Snapshot == snap {
+					approved = true
+					break
+				}
+			}
+			if !approved {
+				return true, fmt.Errorf("snapshot changed after approval, cannot verify %s", g.PendingCheck)
+			}
+		}
 		if err := r.evaluateGoal(ctx); err != nil {
 			return true, err
 		}

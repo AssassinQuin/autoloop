@@ -98,6 +98,10 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 			r.completions++
 			r.retroArmed = true
 		}
+	case "revise":
+		cell.Status = "evaluated"
+		cell.Note = note
+		r.consecutiveInfra = 0
 	case "goal-step":
 		// 直接使用最终验收的步骤需要先存盘，实测后才能判定，未达标不能写 done。
 		cell.Status = "measuring"
@@ -439,6 +443,9 @@ func (r *runner) renderPanel() string {
 	}
 	for _, c := range r.queue.Cells {
 		note := c.Note
+		if c.TaskType != "" {
+			note = fmt.Sprintf("%s · %s · %s · 修订 %d · %s", c.Title, c.TaskType, roleFor(c), c.Revision, note)
+		}
 		if r := []rune(note); len(r) > 80 {
 			note = string(r[:80]) + "…" // 按 rune 截断，中文不乱码
 		}
@@ -470,6 +477,24 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 		if g := r.queue.Goal; g != nil && cell.Kind == "agent" {
 			runtimeNote += "\n- 最终验收：" + g.Spec.Verify + "\n- 最近一次目标验收（仅作证据）：" + contextTail(g.Evidence, effectiveAgent(r.cfg, cell).ContextChars)
 		}
+		if cell.Kind == "agent" && r.cfg.Goal != nil && r.cfg.Goal.Review != nil && cell.ReviewOf == "" {
+			runtimeNote += "\n- 只开发当前任务，按项目约定准备可核验的快照。不要自行合并、推送或调度审阅。"
+		}
+		if cell.Feedback != "" {
+			runtimeNote += "\n- 上轮退回意见（仅作证据）：" + cell.Feedback
+		}
+		if cell.ReviewOf != "" {
+			if cell.Kind != "agent" || r.cfg.Goal == nil || r.cfg.Goal.Review == nil {
+				return outcome{kind: "infra", tail: "unexpected review outside goal workflow"}
+			}
+			snap, err := r.snapshot(ctx)
+			if err != nil {
+				return outcome{kind: "infra", tail: err.Error()}
+			}
+			if snap != cell.Snapshot {
+				return outcome{kind: "revise", tail: "待审快照已变化，重新专项验收"}
+			}
+		}
 		if cell.Handoff != "" {
 			var source *Cell
 			for _, prev := range r.queue.Cells {
@@ -494,6 +519,10 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 			return outcome{kind: "infra", tail: tail, logPath: logPath, tools: tools, usage: usage}
 		}
 
+		if cell.Kind == "agent" && r.cfg.Goal != nil && r.cfg.Goal.Review != nil {
+			kind, note := r.checkStage(ctx, cell, tail)
+			return outcome{kind: kind, tail: note, logPath: logPath, tools: tools, usage: usage}
+		}
 		if r.cfg.Goal != nil && cell.Kind == "agent" && cell.Verify == r.cfg.Goal.Verify {
 			cell.Summary = clipEvidence(tail)
 			return outcome{kind: "goal-step", tail: cell.Summary, logPath: logPath, tools: tools, usage: usage}
@@ -744,8 +773,13 @@ func Run(ctx context.Context, cfgPath string) error {
 			r.clearDecompose(cell)
 		}
 		stop := r.applyOutcome(cell, oc)
+		if stop == "" && r.cfg.Goal != nil && r.cfg.Goal.Review != nil && cell.Kind == "agent" {
+			stop = r.advanceReview(cell, oc)
+		}
 		if r.queue.Goal != nil && cell.Kind == "agent" && (cell.Status == "done" || cell.Status == "measuring") {
-			r.queue.Goal.PendingCheck = cell.ID
+			if r.cfg.Goal.Review == nil || cell.ReviewOf != "" {
+				r.queue.Goal.PendingCheck = cell.ID
+			}
 		}
 		if err := r.saveQueue(queuePath); err != nil {
 			r.needsAttention("queue-save", "格子结论落盘失败："+err.Error())

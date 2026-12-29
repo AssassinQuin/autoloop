@@ -35,6 +35,12 @@ func helperList(a AgentCfg) string {
 
 func modelPolicy(a AgentCfg) string {
 	var b strings.Builder
+	if a.Transport != "" {
+		fmt.Fprintf(&b, " transport=%s", a.Transport)
+		if a.Transport != "auto" {
+			fmt.Fprintf(&b, " transport_provider=%s", a.TransportProvider)
+		}
+	}
 	if a.MCPAllow != nil {
 		fmt.Fprintf(&b, " mcp_allow=[%s]", strings.Join(a.MCPAllow, ","))
 	}

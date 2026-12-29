@@ -4,7 +4,31 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 )
+
+// 只覆盖已配置的自定义提供方。内置 openai 忽略该开关，不能宣称已切换。
+func validateTransport(a AgentCfg) error {
+	if a.Transport == "" && a.TransportProvider == "" {
+		return nil
+	}
+	if a.Provider != "codex" {
+		return fmt.Errorf("transport: only supported by codex")
+	}
+	switch a.Transport {
+	case "auto", "https", "websocket":
+	default:
+		return fmt.Errorf("transport: expected auto, https or websocket")
+	}
+	id := a.TransportProvider
+	if id == "" && a.Transport == "auto" {
+		return nil
+	}
+	if id == "" || id == "openai" || strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+		return fmt.Errorf("transport_provider: expected an existing custom Codex provider ID")
+	}
+	return nil
+}
 
 func (c *codexStream) command(a AgentCfg, workdir string) (string, error) {
 	if a.Model != "" && !validModelID(a.Model) {
@@ -36,7 +60,14 @@ func (c *codexStream) command(a AgentCfg, workdir string) (string, error) {
 			cmd += " -c " + quoteIfNeeded(fmt.Sprintf("agents.%s.config_file=%q", name, filepath.ToSlash(path)))
 		}
 	}
-	return withModelAndArgs(cmd, a) + " -", nil
+	if err := validateTransport(a); err != nil {
+		return "", err
+	}
+	cmd = withModelAndArgs(cmd, a)
+	if a.Transport != "" && a.Transport != "auto" {
+		cmd += fmt.Sprintf(" -c model_provider=%s -c model_providers.%s.supports_websockets=%t", a.TransportProvider, a.TransportProvider, a.Transport == "websocket")
+	}
+	return cmd + " -", nil
 }
 
 func (c *codexStream) finish(code int) (string, SessionUsage, error) {

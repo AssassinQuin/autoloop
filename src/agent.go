@@ -202,7 +202,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		tail = sessionErr.Error() + "\n" + lastLines(string(out), 20)
 	default:
 		tail = lastLines(message, 20)
-		if cfg.Goal != nil && cell.Kind == "plan" {
+		if cfg.Goal != nil && (cell.Kind == "plan" || cell.ReviewOf != "") {
 			tail = message
 		}
 	}
@@ -358,6 +358,12 @@ func applyOverrides(base AgentCfg, ov *rawAgent) AgentCfg {
 			next.BundledSkills = true
 		}
 		base = next
+	}
+	if ov.Transport != nil {
+		base.Transport = *ov.Transport
+	}
+	if ov.TransportProvider != nil {
+		base.TransportProvider = *ov.TransportProvider
 	}
 	if ov.Sandbox != nil {
 		base.Sandbox = *ov.Sandbox

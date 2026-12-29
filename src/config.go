@@ -16,24 +16,26 @@ var legacyBudgetWarning sync.Once
 
 // AgentCfg 是每格短会话的调用参数。
 type AgentCfg struct {
-	RetryModel      string              `json:"retry_model"`
-	ContextChars    int                 `json:"context_chars"`
-	SubagentMCP     map[string][]string `json:"subagent_mcp"`
-	SubagentModels  map[string]string   `json:"subagent_models"`
-	Provider        string              `json:"provider"`
-	Sandbox         string              `json:"sandbox"`
-	Cmd             string              `json:"cmd"`
-	MaxTurns        int                 `json:"max_turns"`
-	PermissionMode  string              `json:"permission_mode"`
-	AllowedTools    []string            `json:"allowed_tools"`
-	DisallowedTools []string            `json:"disallowed_tools"`
-	Model           string              `json:"model"`            // 全局模型；空=不传。cell.Model 可逐格覆盖
-	MCPAllow        []string            `json:"mcp_allow"`        // 缺省沿用 CLI，显式空数组禁用全部配置服务
-	BundledSkills   bool                `json:"bundled_skills"`   // true=不干预（缺省）；false=驱动器生成 settings 关掉内置技能
-	ExtraArgs       []string            `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）；逃生舱
-	MaxWallMinutes  int                 `json:"max_wall_minutes"` // 墙钟预算（分钟），0=off；到点杀会话按失败重试
-	QuietMinutes    int                 `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
-	RulesFile       string              `json:"-"`                // 角色生效的纪律册路径；由角色覆盖解析，序列化不落盘
+	Transport         string              `json:"transport,omitempty"`
+	TransportProvider string              `json:"transport_provider,omitempty"`
+	RetryModel        string              `json:"retry_model"`
+	ContextChars      int                 `json:"context_chars"`
+	SubagentMCP       map[string][]string `json:"subagent_mcp"`
+	SubagentModels    map[string]string   `json:"subagent_models"`
+	Provider          string              `json:"provider"`
+	Sandbox           string              `json:"sandbox"`
+	Cmd               string              `json:"cmd"`
+	MaxTurns          int                 `json:"max_turns"`
+	PermissionMode    string              `json:"permission_mode"`
+	AllowedTools      []string            `json:"allowed_tools"`
+	DisallowedTools   []string            `json:"disallowed_tools"`
+	Model             string              `json:"model"`            // 全局模型；空=不传。cell.Model 可逐格覆盖
+	MCPAllow          []string            `json:"mcp_allow"`        // 缺省沿用 CLI，显式空数组禁用全部配置服务
+	BundledSkills     bool                `json:"bundled_skills"`   // true=不干预（缺省）；false=驱动器生成 settings 关掉内置技能
+	ExtraArgs         []string            `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）；逃生舱
+	MaxWallMinutes    int                 `json:"max_wall_minutes"` // 墙钟预算（分钟），0=off；到点杀会话按失败重试
+	QuietMinutes      int                 `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
+	RulesFile         string              `json:"-"`                // 角色生效的纪律册路径；由角色覆盖解析，序列化不落盘
 }
 
 // AdmitCfg 是机器守护命令与等待口径。
@@ -104,29 +106,31 @@ type rawConfig struct {
 }
 
 type rawAgent struct {
-	RetryModel      *string             `json:"retry_model"`
-	ContextChars    *int                `json:"context_chars"`
-	SubagentMCP     map[string][]string `json:"subagent_mcp"`
-	SubagentModels  map[string]string   `json:"subagent_models"`
-	Provider        *string             `json:"provider"`
-	Sandbox         *string             `json:"sandbox"`
-	Cmd             *string             `json:"cmd"`
-	MaxTurns        *int                `json:"max_turns"`
-	PermissionMode  *string             `json:"permission_mode"`
-	AllowedTools    []string            `json:"allowed_tools"`
-	DisallowedTools []string            `json:"disallowed_tools"`
-	ExtraArgs       []string            `json:"extra_args"`
-	MaxWallMinutes  *int                `json:"max_wall_minutes"`
-	QuietMinutes    *int                `json:"quiet_minutes"`
-	Model           *string             `json:"model"`
-	MCPAllow        []string            `json:"mcp_allow"`
-	BundledSkills   *bool               `json:"bundled_skills"`
-	RulesFile       *string             `json:"rules_file"` // 角色专用纪律册；仅 agents 段用，全局 agent 段不认
+	Transport         *string             `json:"transport"`
+	TransportProvider *string             `json:"transport_provider"`
+	RetryModel        *string             `json:"retry_model"`
+	ContextChars      *int                `json:"context_chars"`
+	SubagentMCP       map[string][]string `json:"subagent_mcp"`
+	SubagentModels    map[string]string   `json:"subagent_models"`
+	Provider          *string             `json:"provider"`
+	Sandbox           *string             `json:"sandbox"`
+	Cmd               *string             `json:"cmd"`
+	MaxTurns          *int                `json:"max_turns"`
+	PermissionMode    *string             `json:"permission_mode"`
+	AllowedTools      []string            `json:"allowed_tools"`
+	DisallowedTools   []string            `json:"disallowed_tools"`
+	ExtraArgs         []string            `json:"extra_args"`
+	MaxWallMinutes    *int                `json:"max_wall_minutes"`
+	QuietMinutes      *int                `json:"quiet_minutes"`
+	Model             *string             `json:"model"`
+	MCPAllow          []string            `json:"mcp_allow"`
+	BundledSkills     *bool               `json:"bundled_skills"`
+	RulesFile         *string             `json:"rules_file"` // 角色专用纪律册；仅 agents 段用，全局 agent 段不认
 }
 
 // agentKnownKeys 是 agent 段与 agents 角色覆盖共用的合法键。
 var agentKnownKeys = map[string]bool{
-	"provider": true, "sandbox": true, "cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
+	"transport": true, "transport_provider": true, "provider": true, "sandbox": true, "cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
 	"disallowed_tools": true, "extra_args": true, "max_wall_minutes": true,
 	"quiet_minutes": true, "model": true, "mcp_allow": true, "bundled_skills": true,
 	"rules_file": true, "retry_model": true, "context_chars": true, "subagent_models": true, "subagent_mcp": true,
@@ -185,10 +189,21 @@ func LoadConfig(path string) (Config, error) {
 		known map[string]bool
 	}{
 		{"agent", keys["agent"], globalAgentKnown},
-		{"goal", keys["goal"], map[string]bool{"objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
+		{"goal", keys["goal"], map[string]bool{"review": true, "task_checks": true, "objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
 		{"admit", keys["admit"], map[string]bool{
 			"cmd": true, "interval_sec": true, "max_wait_sec": true,
 		}},
+	}
+	if goal, ok := keys["goal"].(map[string]any); ok {
+		if review, ok := goal["review"].(map[string]any); ok {
+			for k := range review {
+				switch k {
+				case "agent", "regression", "snapshot", "max_revisions":
+				default:
+					errs = append(errs, "goal.review: unknown key "+k)
+				}
+			}
+		}
 	}
 	for _, n := range nested {
 		if m, ok := n.value.(map[string]any); ok {
@@ -307,6 +322,9 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	cfg.Agents = raw.Agents
+	if g := cfg.Goal; g != nil && g.Review != nil && cfg.Agents[g.Review.Agent] == nil {
+		errs = append(errs, "goal.review.agent: register a dedicated reviewer in agents")
+	}
 
 	if raw.Agent == nil {
 		errs = append(errs, "agent: required")
@@ -438,6 +456,9 @@ func reloadHot(cfg *Config, path string) error {
 func agentErrors(path string, a AgentCfg, raw *rawAgent) []string {
 	var errs []string
 	problem := func(msg string) { errs = append(errs, path+"."+msg) }
+	if err := validateTransport(a); err != nil {
+		problem(err.Error())
+	}
 	if err := validateMCPPolicy(a); err != nil {
 		problem(err.Error())
 	}

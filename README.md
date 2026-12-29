@@ -25,6 +25,39 @@ autoloop -c perf.json status --models
 
 每个目标使用独立工作目录，例如 `private/autoloop/perf.json.goal`。首次运行后固定目标与验收命令，换目标请用新配置名和新工作目录。项目需自行保护验收脚本和数据。目标模式无需手工入队，规划和执行沿用下文的角色、模型与 MCP 配置。详见[设计 §20](docs/design.md#20-目标模式)。
 
+### 按任务类型测试，退回后直接复审
+
+以下是新目标的配置片段。把这些字段合入 `init` 生成的配置，保留已有的工作目录、绑定和命令等字段。示例中的脚本由项目提供。
+
+```json
+{
+  "agents": {
+    "reviewer": {"provider": "codex", "sandbox": "read-only"}
+  },
+  "goal": {
+    "objective": "完成交付清单并通过回归",
+    "verify": "bash scripts/check-delivery.sh",
+    "checks": {
+      "service": "go test ./service/...",
+      "docs": "bash scripts/check-docs.sh",
+      "all": "bash scripts/regression.sh"
+    },
+    "task_checks": {"go": "service", "docs": "docs"},
+    "review": {
+      "agent": "reviewer",
+      "snapshot": "git write-tree",
+      "regression": "all",
+      "max_revisions": 3
+    }
+  }
+}
+```
+
+- `task_checks` 可单独使用。规划模型声明任务类型，驱动按映射选检查。未声明、未知类型或与映射冲突的检查会导致整批计划被拒。类型由模型申报，项目仍需用回归脚本覆盖跨语言改动。
+- 启用 `review` 后，专项测试通过才派独立审阅。退回意见直接交给原开发角色，修订后重测、复审。审阅通过才跑回归，随后检查总目标。中间阶段不消耗总目标停滞次数。同一快照首次通过审阅和回归才记额外进展。
+- 快照命令必须输出单个稳定标识。`git write-tree` 只覆盖暂存区，适用于开发角色已暂存改动且检查和审阅针对该版本的项目。未暂存改动、未跟踪文件和外部证据需要项目另行纳入快照。审阅角色请配置只读权限。
+- 专项与回归命令退出 0 表示通过，1 表示需修复，其他退出码和超时按基础设施故障处理。默认最多修订 3 次，耗尽时停在当前任务。驱动不会自动合并或推送。
+
 ## 任务队列模式
 
 自主循环执行插件：负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格起一个全新的 Claude Code 或 Codex CLI 短会话，做完即退。一格是否完成只由该格声明的验证命令判定，模型没有任何入口把一格标成完成。
@@ -111,6 +144,12 @@ autoloop run
 同一队列逐格串行。切换后端只继承墙钟、静默告警时间和历史上下文长度，模型、工具、额外参数独立设置。Codex 默认运行 `codex exec --json --sandbox workspace-write -`，不读取 Claude 的 MCP 白名单或子角色文件。只读审查不能写报告，验收命令仍由驱动器在宿主 shell 运行。只使用可信配置、任务和验证命令。
 
 用 `max_wall_minutes`、`max_attempts` 和 `max_retries` 限制单次时长、总尝试次数和失败重试。旧配置的 `max_cost_usd` 会触发提示并被忽略，升级后不再按金额停机。`validate` 探测各命令版本，不验证账号额度或模型权限。
+
+### Codex 会话传输
+
+如果 Codex 已有名为 `custom` 的自定义提供方，且端点使用 HTTPS，可在 Codex 的 `agent` 或角色配置里设置 `"transport": "https", "transport_provider": "custom"`。驱动只为本次 CLI 调用指定该提供方并关闭 WebSocket，不修改全局配置。
+
+省略或设置 `auto` 时沿用 CLI 设置。`websocket` 允许 WebSocket，连接失败时的降级由 Codex 控制。两种显式传输模式均要求现有自定义提供方 ID，内置 `openai` 不支持该覆盖。`https` 不改写端点地址或 TLS 配置。`validate` 展示请求的策略，实际连通性和延迟需在目标环境测量。
 
 ### 主模型、子助手与重试
 

@@ -10,6 +10,8 @@ autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动�
 
 **目标模式（§20）** 由 `init --goal ... --verify ...` 建独立队列。`src/goal.go` 管理基线、整批规划校验、复测、停滞和达标报告。保留原始目标和验收命令，只调整执行路线。回归用 `go test ./src -run 'Goal|RetroInterval'`。
 
+专项检查与审阅见 §20.1 和 `src/goal_review.go`。专项通过先审阅，退回直达修订，回归通过才复测总目标。传输选项仅覆盖当前 Codex 会话。回归用 `go test ./src -run 'GoalReview|CodexTransport'`。
+
 ## 命令
 
 ```bash

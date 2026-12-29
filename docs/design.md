@@ -372,6 +372,14 @@ Codex 通过 stdin 接收提示词。只解析 stdout JSONL，正常结束要求
 4. 有指标时严格刷新历史最佳才算进展，否则将剩余 pending 标为 superseded 并重排。无指标时按命令文本对首次通过的阶段检查去重，批次耗尽再规划。默认连续 3 步无进展或 8 轮用尽后转人工，沿用总尝试预算及机器守护。
 5. 达标后撤下未执行任务，记录 `goal.achieved`、生成 GOAL-REPORT.md 并通知 goal-done。重复启动已达标的目标不会再次派发任务。停机原因和证据见 NEEDS-ATTENTION.md、journal 与 status。
 
+### 20.1 专项验收与独立审阅
+
+`goal.task_checks` 将任务类型映射到预设检查名。配置后必填 type，规划不能覆盖映射。可选 `goal.review` 要求已注册的独立审阅角色、快照命令、回归检查和类型映射。开发与审阅使用独立短会话，记录任务类型、来源格、快照、修订次数和最近意见。每次推进与下一格一起保存，重启沿用队列。
+
+专项通过后立即插入审阅，不触发总分比较。审阅只接受含 verdict 和 reason 的单个 JSON 对象。revise 或回归失败回到原开发角色，approve 且回归通过才进入目标复测。审阅前后及检查前后校对快照，旧版本不能代替新版本。重复提交相同版本按验收失败处理。每个新获批快照仅额外贡献一次进展。修订上限缺省 3，达到上限后再退回记 review-limit。命令退出码 1 表示业务失败，超时和其他非零退出码进入基础设施故障分支。沿用总尝试预算。
+
+Codex 角色可选 transport 与 transport_provider，仅在显式 https 或 websocket 模式向对应 CLI 传入提供方和 supports_websockets。auto 沿用本机 CLI。切换后端不继承传输参数。
+
 ## 来源
 
 - code.claude.com/docs/en/hooks、/headless、/cli-reference、/plugins/manifest-reference（hook 退出码与拦停上限、`onFailure`、压缩后重读、插件结构）。

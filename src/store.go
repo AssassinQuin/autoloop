@@ -22,6 +22,11 @@ const logTimeLayout = "2006-01-02 15:04:05"
 // plan（拆解）——后三类是驱动器内置格，判级都在驱动器。
 // Status: pending/running/done/red/blocked/measuring/evaluated/superseded——只有驱动器写。
 type Cell struct {
+	TaskType   string   `json:"task_type,omitempty"`
+	ReviewOf   string   `json:"review_of,omitempty"`
+	Revision   int      `json:"revision,omitempty"`
+	Snapshot   string   `json:"snapshot,omitempty"`
+	Feedback   string   `json:"feedback,omitempty"`
 	ID         string   `json:"id"`
 	Kind       string   `json:"kind"`
 	Title      string   `json:"title"`
