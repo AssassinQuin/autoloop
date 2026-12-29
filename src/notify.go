@@ -15,7 +15,7 @@ const notifyTimeout = 30 * time.Second
 
 // NotifyEvent 是交给通知命令的结构化事件（一行 JSON，stdin）。
 type NotifyEvent struct {
-	Event   string  `json:"event"` // cell-done / cell-red / stopped / retro / report
+	Event   string  `json:"event"` // cell-done / cell-red / stopped / retro / report / binary-swapped
 	CellID  string  `json:"cell_id,omitempty"`
 	Title   string  `json:"title,omitempty"`
 	Attempt int     `json:"attempt,omitempty"`

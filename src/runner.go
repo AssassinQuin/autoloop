@@ -24,6 +24,9 @@ type runner struct {
 	completions      int       // 本次 run 完成的正格数（run/agent；refill/retro 不计）——复盘触发节奏
 	retroArmed       bool      // 到了复盘节奏点待插一格；补格优先，窗口恢复后才落
 	lastReport       time.Time // 上次定期报告时刻（内存态，重启重算）
+	exePath          string    // 自身二进制路径；格边界换文件检测用
+	exeID            string    // 启动时点的二进制文件身份（size+mtime）
+	exeAnnounced     string    // 上次播报过的新身份——同一份新文件只播一次
 }
 
 // outcome 是一次尝试的结论。kind: pass / cell-red / infra / giveup。
@@ -538,7 +541,9 @@ func Run(ctx context.Context, cfgPath string) error {
 	selfExe, _ := os.Executable()
 	// 启动即自报身份：排障时 journal 首行就能对上「哪份二进制在跑」
 	r.logf("驱动器启动：版本 %s（commit %s）", driverVersion, driverHash)
-	r.lastReport = time.Now() // 定期报告的时钟起点（内存态，重启重算）
+	r.exePath = selfExe
+	r.exeID = exeIdentity(selfExe) // 格边界换文件检测的基准身份
+	r.lastReport = time.Now()      // 定期报告的时钟起点（内存态，重启重算）
 
 	// 新一次 run = 重新发车：残留的 STOP 与旧面板清掉，否则上次停机后永远起不来
 	if err := os.Remove(filepath.Join(cfg.Workdir, "STOP")); err == nil {
@@ -552,6 +557,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		if err := reloadHot(&r.cfg, r.cfgAbsPath); err != nil {
 			r.logf("config hot-reload skipped, keeping previous values: %v", err)
 		}
+		r.checkBinarySwap()
 		if reason := r.stopFilePresent(); reason != "" {
 			r.needsAttention(reason, "STOP 文件出现，负责人请求停止")
 			return nil
