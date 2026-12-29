@@ -50,21 +50,20 @@ stateDiagram-v2
 
 > 基础设施故障（spawn 失败、无结果 JSON、队列存盘/重读失败）不计入格子生命周期——不烧重试，连续两次即停机。refill/retro/plan 三类内置格由驱动器自己判定，不进上图。
 
-装法（任选其一）：远程仓库 `/plugin marketplace add AssassinQuin/autoloop` → `/plugin install autoloop@autoloop-local`；或本地克隆路径 `/plugin marketplace add <克隆路径>` → `/plugin install autoloop`。Windows 机器不需要装 Go——平台二进制以 git blob 随仓库分发（禁 LFS），装好即用。
+## 安装
 
-每个项目写一份 `autoloop.json` 配置（workdir、绑定文件、shell、模型调用参数、机器守护、上限），状态与日志都在 `workdir` 下：`queue.json` 队列、`journal.jsonl` 流水、`logs/` 每次尝试一个日志、`RUN.lock` 锁、`STOP` 停止请求。
+- 远程仓库：`/plugin marketplace add AssassinQuin/autoloop` → `/plugin install autoloop@autoloop-local`
+- 本地克隆：`/plugin marketplace add <克隆路径>` → `/plugin install autoloop`
+- Windows 机器不需要装 Go：平台二进制以 git blob 随仓库分发（禁 LFS），装好即用
+- 自己编译：`bash scripts/build.sh` 产出 `dist/autoloop/`（插件目录只带宿主二进制；五平台原样产物在仓库根 `dist-bin/`，不入库）
 
-The driver is a single static Go binary built from `src/`; no Python and no third-party runtime dependencies are required on any target machine.
+## 项目接入（init）
 
-## 构建
+在项目根跑 `autoloop init`——探测本机的 claude/shell/MCP/插件，生成 `private/autoloop/` 下的配置与绑定骨架（探测到的 MCP 直接进 `agent.mcp_allow`，机器有什么挂什么），`rules-coder.md` 代码角色纪律册骨架（单元测试是第一交付物），并按项目栈在 `.claude/agents/` 播种 `autoloop-coder`/`autoloop-reviewer` 最小子 agent——该目录即注册表：增删改 .md 文件就是注册/注销/换能力，生成的文件不设 tools 白名单（机器上的 MCP 工具与 skill 默认全可用），细则归项目改文件。已有配置与文件一律不碰；详细 agent 角色配置由各项目自己填。
 
-克隆后先构建再安装：`bash scripts/build.sh` 产出 `dist/autoloop/`（插件目录只带宿主二进制；五平台原样产物在仓库根 `dist-bin/`，不入库）。Windows 机器无需装 Go——`bin/autoloop.exe` 随仓库分发，克隆后 `/plugin install` 即用。
+## 配置（autoloop.json）
 
-新项目接入：在项目根跑 `autoloop init`——探测本机的 claude/shell/MCP/插件，生成 `private/autoloop/` 下的配置与绑定骨架（探测到的 MCP 直接进 `agent.mcp_allow`，机器有什么挂什么），`rules-coder.md` 代码角色纪律册骨架（单元测试是第一交付物），并按项目栈在 `.claude/agents/` 播种 `autoloop-coder`/`autoloop-reviewer` 最小子 agent——该目录即注册表：增删改 .md 文件就是注册/注销/换能力，生成的文件不设 tools 白名单（机器上的 MCP 工具与 skill 默认全可用），细则归项目改文件。已有配置与文件一律不碰；详细 agent 角色配置由各项目自己填。
-
-## 配置示例（autoloop.json）
-
-相对路径以配置文件所在目录为基准；`autoloop validate` 一条命令核完配置、shell、agent 命令、workdir、绑定文件。
+每个项目写一份 `autoloop.json`（workdir、绑定文件、shell、模型调用参数、机器守护、上限）。状态与日志都在 `workdir` 下：`queue.json` 队列、`journal.jsonl` 流水、`logs/` 每次尝试一个日志、`RUN.lock` 锁、`STOP` 停止请求。相对路径以配置文件所在目录为基准；`autoloop validate` 一条命令核完配置、shell、agent 命令、workdir、绑定文件。
 
 ```json
 {
