@@ -4,7 +4,53 @@
 
 循环不在一个越来越长的会话里转，所以规则每格全文重读、不随时间衰减；等几小时后台任务的期间零模型调用，任务结束由驱动器接手下一步。红了不跳格：重试到上限或遇到基础设施故障就整条循环停下，写 `NEEDS-ATTENTION.md` 等人。
 
-装法：在 Claude Code 会话里 `/plugin marketplace add <本仓库目录或克隆路径>`，然后 `/plugin install autoloop`。Windows 机器不需要装 Go——用 `scripts/build.sh` 产出的 `dist/autoloop/` 目录整体拷过去安装。
+## 设计理念
+
+- **闸门说了算**：一格是否完成只认验证命令退出码。模型可以提议（加格、删 pending 格、改路线文件），永远不能裁决（状态字段驱动器独占，验证命令一经写入不可改）。
+- **短会话防漂移**：一格一个全新 headless 会话，规则+绑定全文每格重读——纪律不随时间衰减；等待后台任务的期间零模型调用。
+- **两本账分清谁之过**：格子红（验证不过）烧该格重试数，尽则拦停；基础设施故障（会话起不来、状态存盘失败）不烧重试，连续两次停机。模型无能和机器坏了走不同的停机路径。
+- **项目级隔离**：插件用户级安装，任务、状态、二进制副本、日志全部留在各项目目录内，互不影响，不入 git。
+- **极简内核，策略注入**：单一 Go 静态二进制、零第三方依赖；工作流知识不进代码——提示词、纪律册、子 agent 种子全是随插件分发的数据，项目改文件即改行为。
+
+## 工作原理
+
+主循环（驱动器，`run`）：
+
+```mermaid
+flowchart TB
+    A[取下一格 pending] --> B{admit 放行?}
+    B -- 否 --> W[轮询等待<br/>零模型调用] --> A
+    B -- 是 --> C[格边界: STOP/热重载/费用闸/热换检测]
+    C --> D[起全新 claude 短会话<br/>rules+绑定+任务书+journal尾]
+    D --> E[跑该格 verify 命令]
+    E -- 退出码 0 --> F[done: 记账 + notify]
+    E -- 非0/超时 --> G[red: 烧一次重试]
+    G --> H{重试尽?}
+    H -- 未尽 --> A
+    H -- 尽 --> I[blocked: 队首即停机等人]
+    F --> J{队列空?}
+    J -- 否 --> A
+    J -- 是 --> K[收摊]
+    C -.会话起不来/无结果/存盘失败.-> L[基础设施故障<br/>连续两次停机]
+```
+
+格子生命周期：
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: queue add
+    pending --> running: 轮到且闸门放行
+    running --> done: verify 退出码 0
+    running --> red: verify 非0 / 超时
+    red --> pending: 重试（未到 max_retries）
+    red --> blocked: max_retries 尽
+    blocked --> pending: 人工处理
+    done --> [*]
+```
+
+> 基础设施故障（spawn 失败、无结果 JSON、队列存盘/重读失败）不计入格子生命周期——不烧重试，连续两次即停机。refill/retro/plan 三类内置格由驱动器自己判定，不进上图。
+
+装法（任选其一）：远程仓库 `/plugin marketplace add AssassinQuin/autoloop` → `/plugin install autoloop@autoloop-local`；或本地克隆路径 `/plugin marketplace add <克隆路径>` → `/plugin install autoloop`。Windows 机器不需要装 Go——平台二进制以 git blob 随仓库分发（禁 LFS），装好即用。
 
 每个项目写一份 `autoloop.json` 配置（workdir、绑定文件、shell、模型调用参数、机器守护、上限），状态与日志都在 `workdir` 下：`queue.json` 队列、`journal.jsonl` 流水、`logs/` 每次尝试一个日志、`RUN.lock` 锁、`STOP` 停止请求。
 
@@ -28,6 +74,8 @@ The driver is a single static Go binary built from `src/`; no Python and no thir
   "min_window": 5,
   "max_attempts": 200,
   "max_retries": 3,
+  "verify_timeout_sec": 300,
+  "max_cost_usd": 50,
   "lessons_file": "work/lessons.md",
   "agent": {
     "cmd": "claude",
@@ -51,9 +99,11 @@ The driver is a single static Go binary built from `src/`; no Python and no thir
 可选能力（都不配即关）：
 
 - **复盘格**（`retro_every` / `max_retros`）：每完成 N 格自动插一格复盘会话，只获准三件事——改写绑定（路线）文件、`queue add` 加 pending 格、`queue rm` 删 pending 格。复盘永远不能把任何格标成 done，改不了任何已写入格的验证命令。
-- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report 事件点把一行 JSON（事件、格号、费用、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败不停循环，只记 journal。
+- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report / binary-swapped 事件点把一行 JSON（事件、格号、费用、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败不停循环，只记 journal。
+- **verify 闸门墙钟**（`verify_timeout_sec`）：验证命令的硬上限（秒，缺省 300）；超时是格子红，红因记 `verify timeout (limit X)` 与退出码红区分。
 - **agent 角色注册表与模型分层**（`agents`）：内置角色 `worker`（执行缺省）/ `planner`（补格/拆解/复盘缺省）各配一个 `model` 即完成分层——格子 `model` > 角色 `model` > `agent.model`。让贵的模型动任务结构，便宜的模型干执行。另可按项目自定义任意角色，每个角色是 `agent` 段的稀疏覆盖（模型、轮数、工具、墙钟预算……）外加 `rules_file` 专用纪律册；格子用 `queue add --agent <角色>` 指定。例：`coder` 配强模型全工具、`docs` 配中档模型+文风纪律册、`infra` 配低轮数。未知角色发车前当场拒。
 - **拆解格**：`queue add --decompose` 给大任务打标记——轮到执行前驱动器先派拆解会话，把大格拆成带各自验证命令的子格（`<原id>-pN`），「不值得拆」也是合法结论。每格至多拆一次。
+- **运行中热改**：autoloop.json 的运行参数键（费用闸/verify 上限/复盘节奏/通知/agents/mcp_allow）格边界热重载，免停改配；`autoloop version`、run 启动日志、每格提示词三处自报二进制的版本与 commit——排障以运行二进制自报为准。运行中二进制文件被换（重新构建/更新插件），格边界播报一次，停机后下次 run 生效。
 
 ## 故障处理
 

@@ -4,6 +4,52 @@
 
 循环不在一个越来越长的会话里转，所以规则每格全文重读、不随时间衰减；等几小时后台任务的期间零模型调用，任务结束由驱动器接手下一步。红了不跳格：重试到上限或遇到基础设施故障就整条循环停下，写 `NEEDS-ATTENTION.md` 等人。
 
+## 设计理念
+
+- **闸门说了算**：一格是否完成只认验证命令退出码。模型可以提议（加格、删 pending 格、改路线文件），永远不能裁决（状态字段驱动器独占，验证命令一经写入不可改）。
+- **短会话防漂移**：一格一个全新 headless 会话，规则+绑定全文每格重读——纪律不随时间衰减；等待后台任务的期间零模型调用。
+- **两本账分清谁之过**：格子红（验证不过）烧该格重试数，尽则拦停；基础设施故障（会话起不来、状态存盘失败）不烧重试，连续两次停机。模型无能和机器坏了走不同的停机路径。
+- **项目级隔离**：插件用户级安装，任务、状态、二进制副本、日志全部留在各项目目录内，互不影响，不入 git。
+- **极简内核，策略注入**：单一 Go 静态二进制、零第三方依赖；工作流知识不进代码——提示词、纪律册、子 agent 种子全是随插件分发的数据，项目改文件即改行为。
+
+## 工作原理
+
+主循环（驱动器，`run`）：
+
+```mermaid
+flowchart TB
+    A[取下一格 pending] --> B{admit 放行?}
+    B -- 否 --> W[轮询等待<br/>零模型调用] --> A
+    B -- 是 --> C[格边界: STOP/热重载/费用闸/热换检测]
+    C --> D[起全新 claude 短会话<br/>rules+绑定+任务书+journal尾]
+    D --> E[跑该格 verify 命令]
+    E -- 退出码 0 --> F[done: 记账 + notify]
+    E -- 非0/超时 --> G[red: 烧一次重试]
+    G --> H{重试尽?}
+    H -- 未尽 --> A
+    H -- 尽 --> I[blocked: 队首即停机等人]
+    F --> J{队列空?}
+    J -- 否 --> A
+    J -- 是 --> K[收摊]
+    C -.会话起不来/无结果/存盘失败.-> L[基础设施故障<br/>连续两次停机]
+```
+
+格子生命周期：
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: queue add
+    pending --> running: 轮到且闸门放行
+    running --> done: verify 退出码 0
+    running --> red: verify 非0 / 超时
+    red --> pending: 重试（未到 max_retries）
+    red --> blocked: max_retries 尽
+    blocked --> pending: 人工处理
+    done --> [*]
+```
+
+> 基础设施故障（spawn 失败、无结果 JSON、队列存盘/重读失败）不计入格子生命周期——不烧重试，连续两次即停机。refill/retro/plan 三类内置格由驱动器自己判定，不进上图。
+
 装法（任选其一）：远程仓库 `/plugin marketplace add AssassinQuin/autoloop` → `/plugin install autoloop@autoloop-local`；或本地克隆路径 `/plugin marketplace add <克隆路径>` → `/plugin install autoloop`。Windows 机器不需要装 Go——平台二进制以 git blob 随仓库分发（禁 LFS），装好即用。
 
 每个项目写一份 `autoloop.json` 配置（workdir、绑定文件、shell、模型调用参数、机器守护、上限），状态与日志都在 `workdir` 下：`queue.json` 队列、`journal.jsonl` 流水、`logs/` 每次尝试一个日志、`RUN.lock` 锁、`STOP` 停止请求。
