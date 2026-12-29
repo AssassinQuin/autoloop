@@ -4,7 +4,7 @@
 
 ## 1. 意图
 
-负责人离开期间，让 Claude Code 把一串任务做完，并且满足四条：
+负责人离开期间，让 Claude Code 或 Codex CLI 把一串任务做完，并且满足四条：
 
 1. **规则不随时间变松。** 循环跑多久，纪律都是全文。
 2. **完成有凭据。** 一格任务做完没做完，不由模型说了算。
@@ -37,7 +37,7 @@
 
 - 交互会话里的 hook 强制层、任务面板界面。
 - 通知渠道（停机只落文件和退出码）。
-- Claude Code 以外的执行体。调用模型的那一步是配置里的一条命令，换执行体是以后的事。
+- Claude Code 和 Codex CLI 之外的会话协议，以及同一工作区多格并行写入。
 - 任务依赖图、多队列并发。
 - 把 `tools/league/taskpanel.py` 等旧机制迁进来。
 
@@ -97,13 +97,13 @@ autoloop/
 5. 取第一格 `pending`；没有则停（队列排空）。
 6. 执行该格：
    - `run` 类：运行 `cmd`，带超时。
-   - `agent` 类：起一个全新短会话（第 8 节），读取其 JSON 结果里的退出码、错误标志、轮数、耗时、费用。
+   - `agent` 类：起一个全新短会话（第 8 节），读取其 JSON 结果里的退出码、错误标志、轮数、耗时和 Token 用量。
 7. 分两类记账：
    - **格子红**：短会话正常结束（或 `run` 类命令跑完），验证不通过；短会话把轮数用满也算。重试数加一、标 `red`；达到 `max_retries` 标 `blocked` 并整条循环停止。不跳格：重启后队首（第一个非 done 格）是 blocked 同样停机，不绕行。
-   - **基础设施故障**：`claude` 启动失败、没拿到结果 JSON、结果带错误标志、驱动器侧超时、`admit` 命令启动失败。不消耗这一格的重试数，格子退回 `pending`；连续两次即整条循环停止。任何一次正常结束的尝试都会把连续计数清零。
+   - **基础设施故障**：agent 命令 启动失败、没拿到结果 JSON、结果带错误标志、驱动器侧超时、`admit` 命令启动失败。不消耗这一格的重试数，格子退回 `pending`；连续两次即整条循环停止。任何一次正常结束的尝试都会把连续计数清零。
 8. 放弃通道：短会话判断这一格做不了时，写 `workdir/GIVEUP-<格id>.md` 说明原因后退出。驱动器见到就把这一格标 `blocked` 并整条循环停止。这个通道只能让循环更早停，不能让任何一格通过。
 9. 验证通过则标 `done`，然后运行 `stop_if`（如有），退出码 0 即整条循环停止。
-10. 每次尝试写一行 `journal.jsonl`（含类别：通过、格子红、基础设施故障、放弃，以及会话用过的工具名与会话用量），并在标准输出打一行状态。会话用量（result 事件里的 `total_cost_usd` 与输入/输出 token；键缺席即不计）累计进 `queue.json`，`status` 与 `NEEDS-ATTENTION` 面板露出「成本账本」行——只记账，不设闸。
+10. 每次尝试写一行 `journal.jsonl`（含类别：通过、格子红、基础设施故障、放弃，以及会话用过的工具名与会话用量），并在标准输出打一行状态。会话用量（输入、输出与缓存 token；键缺席即不计）累计进 `queue.json`，`status` 与 `NEEDS-ATTENTION` 面板露出「Token 用量」行——只记账，不设闸。
 11. 短会话的结果 JSON 按「subtype 优先」判级：`subtype:error_max_turns`（轮数用满）不算基础设施故障——按第 7 条算格子红，带验证命令的交给验证判定；其余 `is_error:true`（会话级失败：API/登录态故障）按基础设施故障处理，不烧这一格的重试。
 12. 驱动器收到 SIGINT/SIGTERM：在跑的格子的整组子进程被杀掉（不留孤儿会话烧 token），格子退回 `pending`——不烧重试、不记结论，下次启动接续。
 13. 队列保存失败（`queue-save`）或格子跑完后重读队列失败（`queue-reload`）：立即停机并写 `NEEDS-ATTENTION.md`。`queue.json` 是唯一状态源，盘上保不住时继续调度等于让内存态裸奔；重读失败也不拿内存态覆盖盘上文件，会话补的格不会被静默抹掉。
@@ -117,7 +117,7 @@ autoloop/
 
 **状态文件**（配置里的 `workdir` 下）
 
-- `queue.json`：有序任务列表。每格：`id`、`kind`（`run`/`agent`/`refill`）、`title`、`cmd`（run 类）、`brief`（agent/refill 类）、`verify`、`timeout_sec`、`stop_if`、`model`（逐格模型覆盖）、`status`、`retries`、`attempts`（本格执行到的尝试数）、`note`（最近一次验证输出的末尾若干行）、`history`。队列级另有全局 `attempts` 与成本账本累计 `cost_usd`/`input_tokens`/`output_tokens`。装载时校验格子完整性：run 格必带 `cmd` 与 `verify`（否则 `shell -c ''` 退出 0，完成判定空转），未知 `kind`、空 `id` 拒载；agent 格 `verify` 可空是已实现语义（会话正常结束即过）。
+- `queue.json`：有序任务列表。每格：`id`、`kind`（`run`/`agent`/`refill`）、`title`、`cmd`（run 类）、`brief`（agent/refill 类）、`verify`、`timeout_sec`、`stop_if`、`model`（逐格模型覆盖）、`status`、`retries`、`attempts`（本格执行到的尝试数）、`note`（最近一次验证输出的末尾若干行）、`history`。队列级另有全局 `attempts` 与 Token 用量累计 `input_tokens`/`output_tokens`。装载时校验格子完整性：run 格必带 `cmd` 与 `verify`（否则 `shell -c ''` 退出 0，完成判定空转），未知 `kind`、空 `id` 拒载；agent 格 `verify` 可空是已实现语义（会话正常结束即过）。
 - `journal.jsonl`、`logs/<UTC戳>-<格id>-<第n次>.log`（首行命令、尾行退出码与时长）、`RUN.lock`、`STOP`、`NEEDS-ATTENTION.md`。
 
 状态字段只有驱动器写；`queue` 子命令没有改状态的入口。
@@ -134,7 +134,7 @@ autoloop/
 
 规则明写：只做这一格；不能向人提问；不能改 `queue.json` 的状态；补格只能从项目路线文件里取；做不了就走放弃通道。
 
-调用参数来自配置的 `agent` 段：命令模板、`max_turns`、`permission_mode`、`allowed_tools`、`disallowed_tools`、`model`（全局模型，格子的 `model` 字段逐格覆盖）、`mcp_allow`（只挂名单里的 MCP server，驱动器自己解析）、`bundled_skills`（false=驱动器生成 settings 关内置技能）、`extra_args`（逐字追加到 spawn 参数末尾的逃生舱）、`max_wall_minutes`（墙钟预算，到点整组杀掉按失败重试）、`quiet_minutes`（无 tool_use 静默告警阈值）。`permission_mode` 不设缺省，配置里没写就拒绝启动。轮数上限是硬界；`--max-budget-usd` 在代理端点下的读数未核实，不用它做闸门。
+调用参数来自配置的 `agent` 段：命令模板、`max_turns`、`permission_mode`、`allowed_tools`、`disallowed_tools`、`model`（全局模型，格子的 `model` 字段逐格覆盖）、`mcp_allow`（按后端限制会话内的 MCP，见 §19）、`bundled_skills`（false=驱动器生成 settings 关内置技能）、`extra_args`（逐字追加到 spawn 参数末尾的逃生舱）、`max_wall_minutes`（墙钟预算，到点整组杀掉按失败重试）、`quiet_minutes`（无 tool_use 静默告警阈值）。`permission_mode` 不设缺省，配置里没写就拒绝启动。轮数上限是硬界；`--max-budget-usd` 在代理端点下的读数未核实，不用它做闸门。
 
 **权限模式选 `auto`**（负责人授权设计者选定并在报告里说明，2026-12-28）。官方对各模式的定位：`auto` 由分类器逐条放行或拦截，用于长任务；`bypassPermissions` 限定在隔离的容器和虚拟机里用；`dontAsk` 只放行预先列出的工具，其余拒绝。长跑发生在真机上而不是隔离环境里，所以不用 bypass；构建、测试、修红是开放动作，白名单列不全，所以不用 dontAsk。负责人现有的交互会话用的也是 `auto`。模板另外把 `AskUserQuestion` 放进 `disallowed_tools`，项目可在 `allowed_tools` 里列出常用命令以减少分类开销。`auto` 在目标机的账号和端点上是否可用，由 Windows 冒烟确认。`validate` 对 `bypassPermissions` 出提醒（不拒）——白名单保留它是给隔离容器的。
 
@@ -192,8 +192,8 @@ autoloop/
 7. 循环要有自动目标优化：复盘格机制（第 15 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板；同日负责人指令「定期复盘要实现」，已提前于 Windows 验收实现，见第 15 节）
 8. 要有定期报告与通知：完成通知、进度报告、队列改动与复盘结论报告（第 16 节），Windows 验收通过后实现。（负责人 2026-12-28 拍板；同日随第 15 节一并实现——复盘结论的报告通道就是它）
 9. 发版要有版本号、git 插件通道分发与更新、全平台免编译：单通道 = 插件仓库本身，bin/ 平台产物入库，版本只写 plugin.json（第 17 节）。（负责人 2026-12-28 拍板）
-10. 费用闸 `max_cost_usd`：队列累计成本触顶（美元）即停机，本格结论照常落盘、后续格不动，NEEDS-ATTENTION 记 `cost-cap`；0=关。（负责人 2026-12-28 晚批准——真实运行 token 分析后「优化 autoloop 流程」指令）
-11. 队列合并以盘为准删除：盘上消失的 id（`queue rm`）从内存移除，在跑格例外（save 时机 ≠ 被删）。（2026-12-28 真实项目循环实测暴露的复活 bug，随费用闸同批修复）
+10. 两种执行器统一记录 Token 用量。旧配置的 `max_cost_usd` 只作兼容提示，金额不参与调度。
+11. 队列合并以盘为准删除：盘上消失的 id（`queue rm`）从内存移除，在跑格例外（save 时机 ≠ 被删）。（2026-12-28 真实项目循环实测暴露的复活 bug）
 12. 长任务大任务进一步拆分：拆解格机制（第 18 节），`queue add --decompose` 标记、驱动器插 plan 格拆分。（负责人 2026-12-28 指令）
 13. 模型分层与团队：分发/拆解/复盘用 `team.planner_model`，执行格用 `team.worker_model`，执行缺省回落 `agent.model`（第 18 节）。（负责人 2026-12-28 指令）
 14. 任务执行遵守工程纪律：设计模式、解耦、文件与函数单一职责——进 rules.md 通用层，不做驱动器闸门。（负责人 2026-12-28 指令）
@@ -204,9 +204,9 @@ autoloop/
 19. `team` 段退役，模型分层收敛进 `agents` 注册表内置角色 worker/planner（一处表达，删糖衣层）；init 的子 agent 种子改插件模板数据（templates/agents/，占位替换），种子正文兜底内置；绑定模板铺标准流程约定（decompose 拆解、复盘回灌落点、分层配法）。（负责人 2026-12-28 指令「按推荐做①③：team 段退役 + init 模板化 + 标准流程绑定模板」）
 20. verify 墙钟可配：顶层 `verify_timeout_sec`（秒，正整数，缺省 300）——agent/run 格 verify 闸门共用；stopIf 快检维持 300s。起因：B 类两遍幂等验收 ≥860s，写死 300s 数学上不可能过（b3-3 giveup 实证）。（负责人 2026-12-29 授权自主修复）
 21. verify 红因显性化：超时红记 `verify timeout (limit X)`，与退出码红区分——裸 exit=-1 与真失败同码曾把可配性问题伪装成普通红格，三连红才挖出根因。（2026-12-29 流程复盘裁决）
-22. 运行参数快照进每格提示词：verify 上限、费用闸百分比、驱动器版本与 commit 随提示词注入——格子判断红因与预算、确认「哪份二进制在跑」以发车时点参数为准，不凭过期 journal 认知行动（attempt-4 凭旧认知 giveup 实证）。（2026-12-29 流程复盘裁决）
+22. 运行参数快照进每格提示词：verify 上限、角色与执行器、驱动器版本与 commit 随提示词注入——格子判断红因与预算、确认「哪份二进制在跑」以发车时点参数为准，不凭过期 journal 认知行动（attempt-4 凭旧认知 giveup 实证）。（2026-12-29 流程复盘裁决）
 24. 运行中二进制被换=提示档：格边界对一次文件身份（size+mtime），发现被换只播报（日志 + notify 事件 `binary-swapped`），同一份新文件只播一次；不自重启（Windows 无 exec、无人值守自重启失败=循环断），停机后下次 run 生效。自重启档等真实出现「跨天长跑必须无缝吃新版」需求再议。（负责人 2026-12-29 指令「做①提示档」）
-23. 配置热重载：格边界重读 autoloop.json 的安全键（费用闸/verify 上限/复盘节奏/复盘上限/补格窗口/通知/agents 注册表/mcp_allow），启动期绑定键（cmd/workdir/binding/权限模式）不热载；解析失败保留旧值记驱动器日志，不停机。角色校验仍由 spawn 时检查兜底。（2026-12-29 流程复盘裁决）
+23. 配置热重载：格边界重读 autoloop.json 的安全键（verify 上限/复盘节奏/复盘上限/补格窗口/通知/agents 注册表/mcp_allow/subagent_mcp），启动期绑定键（cmd/workdir/binding/权限模式）不热载；解析失败保留旧值记驱动器日志，不停机。角色校验仍由 spawn 时检查兜底。（2026-12-29 流程复盘裁决）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 
@@ -220,13 +220,12 @@ autoloop/
 **外部评审遗留、未拍板（2026-12-28 第二份评审提出）**
 
 - 基础设施故障退避重试（现行：连续两次即停机，依据「二连崩先停发车诊断」纪律）
-- ~~费用闸 `max_cost_usd`~~（已拍板实现，见已定第 10 条，2026-12-28）
 - 验证防绕弱：refill 验证命令白名单，或关键文件哈希校验
 - 处理 blocked 格的显式子命令（`queue retry <id>` / `queue skip <id>`）
 
 ## 13. 验收
 
-1. **macOS**：`go test ./...` 全过（队列选取、通过与否的判定、重试与拦停、基础设施故障的记账与二连停机、放弃通道、停止规则、补格、提示词前缀逐字稳定、配置校验、锁恢复）；用假的模型命令和验证命令跑通七种情形——三格正常完成、一格红到拦停并落 `NEEDS-ATTENTION.md`、模型命令连续两次起不来导致停机、运行中杀掉驱动器后重启续跑、队列保存失败停机、会话后重读失败停机、成本账本进账与面板露出。
+1. **macOS**：`go test ./...` 全过（队列选取、通过与否的判定、重试与拦停、基础设施故障的记账与二连停机、放弃通道、停止规则、补格、提示词前缀逐字稳定、配置校验、锁恢复）；用假的模型命令和验证命令跑通七种情形——三格正常完成、一格红到拦停并落 `NEEDS-ATTENTION.md`、模型命令连续两次起不来导致停机、运行中杀掉驱动器后重启续跑、队列保存失败停机、会话后重读失败停机、Token 用量累计与面板展示。
 2. **Windows（负责人执行）**：`autoloop validate` 全部通过；两格冒烟循环跑完；后台启动它的会话结束后驱动器仍在运行；一次不少于 2 小时的真实等待期间模型调用数为零，结束后下一格自动开始；`bin/autoloop` 启动脚本在 Git Bash 下解析到正确平台产物；插件更新重 clone 时若驱动器正从旧 cache 目录运行，运行不损坏（Windows 文件锁行为实测）。
 3. **本仓库**：用插件绑定跑完一轮真实流程。
 4. 插件目录内搜不到 Python。
@@ -252,7 +251,7 @@ autoloop/
 - 获准三件事：改写路线文件（规则约束，驱动器不校验内容）；`queue add` 加新 pending 格；`queue rm <id>` 删格（子命令侧校验，仅 pending 放行）。不做重排——删了重加即可表达顺序，少开一个口子。
 - 不获准：改任何已写入格的 `cmd`/`verify`——验证命令一经写入即冻结（设计者自定，负责人可改），改验证等于改及格线，与 C 只差一步；碰状态字段。
 - 判级：正常结束即过（同 agent 格 verify 可空语义），journal 记 `retro` 类别，note 带改动摘要；「现状不改」是合法结论，不强制凑改动。启动失败、无结果 JSON、超时按基础设施故障。
-- 约束：`LiveCount` 不计 retro 格（同 refill）；`max_retros`（整次 run 上限，配置）与全局 `max_attempts` 双闸；计入成本账本。
+- 约束：`LiveCount` 不计 retro 格（同 refill）；`max_retros`（整次 run 上限，配置）与全局 `max_attempts` 双闸；计入 Token 用量。
 - 报告：复盘结束走第 16 节通知，事件带改动摘要——后续任务的修改对人可见。
 - 防绕：模型加的格验证命令可能是 `true`——§12 未定项「refill 验证命令白名单」对 retro 一并适用，做就一起做。
 - 等价表达：复盘想「这格不用做了」= 删 pending 格；想「换条路」= 删旧格加新格并改路线文件。blocked 格救不了（删不掉），必须人来。
@@ -267,7 +266,7 @@ autoloop/
 
 **事件点**
 
-- `cell-done`：格子完成，带耗时与费用。
+- `cell-done`：格子完成，带验证摘要与 Token 用量。
 - `cell-red`：格子红，带验证输出尾部；达到 `max_retries` 的 blocked 归入下一类。
 - `stopped`：任一停机（拦停、二连故障、放弃通道、队列保存/重读失败、`max_attempts`），带原因与面板。
 - `retro`：复盘结束，带改动摘要（第 15 节）。
@@ -275,7 +274,7 @@ autoloop/
 
 **失败处理**：通知命令失败或超时不停循环——通知不是闸门；但记 journal（类别 `notify-fail`）并打一行日志，不静默。
 
-**实现落点（2026-12-28）**：配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`cost_usd`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；检查点在每格结束与 admit 等待循环每轮。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
+**实现落点（2026-12-28）**：配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`input_tokens`、`output_tokens`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；检查点在每格结束与 admit 等待循环每轮。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
 
 ## 17. 版本、分发与更新（已定，Windows 验收通过后实现）
 
@@ -304,7 +303,7 @@ autoloop/
 
 - `planner`（**规划角色**）：refill（分发）、plan（拆解）、retro（复盘）三类内置格按 kind 缺省落到此角色，`agents: {"planner": {"model": …}}` 即给强模型。这三类动的都是「任务结构」（队列、路线、及格线周边），判断密度高，值得用好模型。
 - `worker`（**执行角色**）：run / agent 格的缺省角色，`agents: {"worker": {"model": …}}` 即给便宜模型。
-- 选型优先级：格子自己的 `model`（逐格覆盖）> 角色覆盖 `agents[角色].model` > `agent.model` > 不传。模型名不硬编码，选型始终是配置的事。
+- 选型优先级：格子自己的 `model`（逐格覆盖）> 验收重试 retry_model > 角色覆盖 `agents[角色].model` > `agent.model` > 不传。模型名不硬编码，选型始终是配置的事。
 
 **拆解格（kind `plan`）**：大任务的确定性拆分入口，机制与复盘格同构，信任边界照抄第 15 节（模型提议、闸门裁决；不碰状态字段；只动 pending 格；不改已写入格的 cmd/verify）：
 
@@ -312,15 +311,29 @@ autoloop/
 - 触发：取格前扫描，第一个 pending 且带标记的格，在其之前插一格 `plan` 内置格；同时最多一格；`LiveCount` 不计 plan 格。plan 格跑完由驱动器清掉目标格的标记——每格至多拆一次，重启不重拆。
 - 会话输入：rules + 绑定全文（同所有格）+ 被拆格的任务书全文 + 拆分纪律（子格 id 必须带 `<原id>-pN` 前缀；每个子格必带自己的验证命令——拆分不降及格线）+ selfExe/配置路径 + journal 尾部。
 - 获准：`queue add` 加子格、`queue rm` 删原 pending 格（子命令侧仅 pending 放行）、改路线文件。**「拆不了/不值得拆」是合法结论**——原格保留照跑；拆了则删原格、子格接续。
-- 判级：正常结束即过（同 agent 格 verify 可空语义）；journal 记 `plan` 类别；无放弃通道；启动失败/无结果 JSON/超时按基础设施故障；计入成本账本；`max_attempts` 兜底。
+- 判级：正常结束即过（同 agent 格 verify 可空语义）；journal 记 `plan` 类别；无放弃通道；启动失败/无结果 JSON/超时按基础设施故障；计入 Token 用量；`max_attempts` 兜底。
 
 **执行工程纪律**：进 `rules.md`（每格会话注入的通用层），不做成驱动器闸门——代码质量是模型的判断，驱动器只管完成判定。三条：单一职责（一文件一事、一函数一事，函数长了先拆再写）；解耦（依赖调用方的抽象而不是具体实现，改一处不牵连别处；反向依赖即违规）；设计模式按项目现有惯例取用，不硬套新书。
 
-**实现落点**：`queue add --decompose`；plan 格插入在取格扫描处（`runner.go`），目标格标记清除在 plan 结论落盘后；`agent.go` 选型链（格子 → 角色覆盖 → `agent.model`）在发车处解析，插入不写模型。
+**实现落点**：`queue add --decompose`；plan 格插入在取格扫描处（`runner.go`），目标格标记清除在 plan 结论落盘后；`agent.go` 选型链（格子 → 验收重试 → 角色覆盖 → `agent.model`）在发车处解析，插入不写模型。
 
 ## 19. 通用 agent 角色注册表（已实现，负责人 2026-12-28 指令）
 
 负责人指令：按真实运行分析——同一套 agent 配置既跑基础设施探查（单格 $20+）又跑代码生成又跑文档收口，不同性质的活该用不同的模型、工具与纪律；分发/任务/复盘各自成角色；配置通用化，各项目自配自己的 agent。
+
+**会话与交接**：每格独占一个 `agentSession`。Claude Code 和 Codex 分别处理命令行、stdout 协议、结束事件与临时文件。驱动器统一管理提示词、时限、工具审计、验收与重试。会话判级流水记录 role/provider。agent 格可通过 handoff 引用在前的有验证命令且无待拆解标记的 run/agent 格。驱动器只在来源 done 后注入交接证据。成功验收的 agent 回复摘要保存为 summary，摘要和验证尾部各截取末尾 2048 个字符，验证命令独立保留。
+
+**选型与上下文**。effectiveAgent 在发车时统一决定请求模型，按 retries 而非 attempts 判断是否验收重试。主模型随会话结果记入流水，避免判级后错误回填升级模型。status --models 只聚合带 provider 的历史判级事件。context_chars 分项裁剪可变历史，不改变规则和绑定前缀，不限制模型生成量。
+
+**会话内分派**。subagent_models 是 lookup、coder、reviewer 到显式模型名的映射。角色覆盖时整表替换，跨后端不继承。仅为已配置的助手生成 loop_* 临时角色，Claude 用 --agents 文件，Codex 用 agents.<name>.config_file。检索和审查助手在 CC 使用 Read/Grep/Glob 以及显式授权的 MCP。Codex 子角色请求 read-only，强制只读请在父会话指定 sandbox。短报告与不递归派发为提示词约定。子助手不单独进入队列。跨 CLI 走队列交接。
+
+**MCP 范围**。mcp_allow 缺省沿用 CLI 或同后端底座，空数组表示排除全部配置服务。CC 使用 --strict-mcp-config。设置 subagent_mcp 后，每个 loop_* 助手的 tools 列表只附加获准服务器的 mcp__名称__*，没分配就不附加。父会话仍可用全集。主会话可用工具与 MCP 自身权限共同决定实际能力。
+
+Codex 子角色继承父会话 MCP，要求独立名单时拆成队列角色。validate 和发车按同一项目目录和环境读取 codex mcp list --json，仅生成排除项，再复查已启用集合，名单不符时中止。服务定义和完整探测输出不进入日志。此检查只覆盖 CLI 枚举到的服务，不能代替系统权限或进程隔离。
+
+**后端选择**：全局和角色都可声明 `provider`，全局缺省 claude。同后端稀疏合并，跨后端只继承 max_wall_minutes、quiet_minutes 和 context_chars，保留独立的全局纪律册回落。切回 Claude 时显式指定 permission_mode。全局 provider 变更需重启。
+
+Codex 通过 stdin 接收提示词。只解析 stdout JSONL，正常结束要求 turn.completed、进程退出码 0 且未超时，之后按原流程验收。item 事件供工具审计与末条回复提取。usage.cached_input_tokens 是输入中的缓存部分。Codex 角色拒绝 Claude 专属参数。init --provider codex 跳过 Claude 探测和子角色播种。参见 [README](../README.md#codex-cli-与多角色队列)。
 
 **角色注册表**：config 新 `agents` 段，键是项目自定义的角色名，值是 `agent` 段同款字段的**稀疏覆盖**（缺席字段不覆盖）外加 `rules_file`（该角色专用纪律册）：
 
@@ -334,12 +347,12 @@ autoloop/
 ```
 
 - **格子 → 角色**：格子 `agent` 字段（`queue add --agent <角色>`）优先；未写按 kind 取内置缺省——run/agent → `worker`，refill/retro/plan → `planner`。`worker`/`planner` 是内置角色名：不配=纯回落，配了=覆盖内置行为。
-- **生效参数** = `agent` 段为底座、`agents[角色]` 稀疏覆盖。模型优先级：格子 `model` > 角色 `model` > `agent.model`。§18 的模型分层（worker/planner）就配在这里，是同一机制的内置角色用法——不再有独立的 `team` 段（已退役，写了报未知键）。
+- **同后端生效参数** = `agent` 段为底座、`agents[角色]` 稀疏覆盖。模型优先级：格子 `model` > 验收重试 `retry_model` > 角色 `model` > `agent.model`。§18 的模型分层（worker/planner）就配在这里，是同一机制的内置角色用法——不再有独立的 `team` 段（已退役，写了报未知键）。
 - **角色专用纪律册**：`rules_file` 配了就给该角色注入自己的规则全文（代码角色的工程纪律、文档角色的文风纪律各自一册），未配沿用全局。相对路径以配置目录为基准。
 - **校验**：`Run` 启动对整条队列核角色存在（内置 worker/planner 恒有效），未知角色拒绝启动并报出格 id；`queue add --agent` 同一口径当场拒。
 - 角色怎么划（coder/docs/infra/reviewer…）是项目自己的事——驱动器只管解析、覆盖与分发，不做角色语义。真实循环的分析结论：基础设施探查类格值得配低轮数+便宜模型（结论是读数不是产物），代码生成类格配强模型+全工具，文档收口类格配中档模型+专用纪律册。
 
-**初始化（`autoloop init`，负责人 2026-12-28 指令「要有个插件初始化，配置相关内容……充分利用机器上不同的 mcp、skill、插件」）**：新项目接入的一条命令。做五件事，不碰已有配置（autoloop.json 已存在即拒，改配置是人的事）：
+**Claude 默认初始化（`autoloop init`，负责人 2026-12-28 指令「要有个插件初始化，配置相关内容……充分利用机器上不同的 mcp、skill、插件」）**：新项目接入的一条命令。做五件事，不碰已有配置（autoloop.json 已存在即拒，改配置是人的事）：
 
 1. **探测本机能力**：claude 解析形态、shell、可用的 MCP server（user 级 + 全部插件缓存聚合，同一套解析器）、已装插件清单。
 2. **生成 `autoloop.json` 骨架**：workdir/binding 钉在 `private/autoloop/`（项目隔离定稿口径）；`agent.mcp_allow` 直接写探测到的 server 名单——机器有什么就挂什么；模型留空（选型是项目的事）；`agents: {}` 空注册表——**详细角色配置归各项目，插件不预设**。
@@ -348,6 +361,16 @@ autoloop/
 5. **报告与下一步**：探测读数 + 该改哪几处（选模型、填排产路线、按需配 agents 角色分层）→ `validate` → 按 binding 发车。
 
 **单元测试纪律**（负责人同指令「代码生成重点设计单元测试，让代码更健壮」）：进 `rules.md` 工程纪律通用层 + `rules-coder.md` 骨架——代码格的第一交付物是测试：关键路径先写测试再写实现；公开函数的边界条件与错误路径都有测试；测试断言行为与读数，不绑定实现细节；健壮性由「错误路径也测过」证明，不由「没炸过」证明。
+
+## 20. 目标模式
+
+顶层 `goal` 可选。用户定义 `objective` 与最终命令 `verify`，可补充 `direction`、`checks`、`max_rounds`、`max_stalled`。首次启动只接受空队列，规范化后将定义存入 queue.json，重启校验一致性。目标模式禁用配置热加载、手工增删格、补格、复盘及普通拆解。执行环境和脚本内容仍需项目自行保护。
+
+1. 先在项目根目录执行最终验收。退出 0 达标，1 未达标，其余或超时转人工检查。指定 min/max 时要求恰好一行 `SCORE=<有限数>`。基线不消耗模型尝试数。
+2. 未达标且无待执行任务时，planner 根据目标、最近观测、至多十条任务摘要和可用角色与检查项输出单一 JSON，如 `{"reason":"回归暴露了缓存失效","tasks":[{"title":"修复失效逻辑","brief":"覆盖过期场景并修复","agent":"worker","check":"unit"}]}`。每批 1–6 格，整批校验后入队。拒绝未知字段、未注册角色、未声明检查。模型无权下发新的验收命令。
+3. 独立阶段检查失败按普通重试处理。通过后持久化待复测标识，下一轮先做最终验收，再判断尝试预算。直接使用最终命令的任务进入 measuring，只测一次，未达标记 evaluated。验收异常修复后重启可继续复测。
+4. 有指标时严格刷新历史最佳才算进展，否则将剩余 pending 标为 superseded 并重排。无指标时按命令文本对首次通过的阶段检查去重，批次耗尽再规划。默认连续 3 步无进展或 8 轮用尽后转人工，沿用总尝试预算及机器守护。
+5. 达标后撤下未执行任务，记录 `goal.achieved`、生成 GOAL-REPORT.md 并通知 goal-done。重复启动已达标的目标不会再次派发任务。停机原因和证据见 NEEDS-ATTENTION.md、journal 与 status。
 
 ## 来源
 

@@ -11,7 +11,7 @@
 | 格 id | 干什么 | 闸门核什么 |
 |---|---|---|
 | acc-0-login | headless 登录态实测：`claude -p` 无交互跑通一次，输出与退出码落盘（§12 限制「登录态未验证」的快检） | `workdir/acc-0-login.out` 含 `exit=0` 且含 `OK` |
-| acc-1-macos-tests | §13.1：`go test -v ./...` 全过，且七情形 e2e（三格完成/红到拦停/二连故障停机/崩溃重启续跑/保存失败停机/重读失败停机/成本账本）逐个点名 | 输出文件 `exit=0`、无 `FAIL` 行、七个 `PASS: TestE2E*` 齐全 |
+| acc-1-macos-tests | §13.1：`go test -v ./...` 全过，且七情形 e2e（三格完成/红到拦停/二连故障停机/崩溃重启续跑/保存失败停机/重读失败停机/Token 用量）逐个点名 | 输出文件 `exit=0`、无 `FAIL` 行、七个 `PASS: TestE2E*` 齐全 |
 | acc-2-no-python | §13.4：插件目录内搜不到 Python | 清单文件为空（0 字节） |
 | acc-3-windows-runbook | §13.2 是负责人在 Windows 上执行的验收——本格产出执行手册 `docs/acceptance-windows-runbook.md`，逐条覆盖 §13.2 六项与 §11 要点，负责人照单执行即可 | 手册存在且含六项验收各一节 |
 | acc-4-dogfood-report | 本轮循环的知识收口：读 journal、logs、各格输出文件，写验收报告 `docs/acceptance-macos-2026-12-28.md`（逐格结论 + 限制说明） | 报告存在且五格各有结论小节 |

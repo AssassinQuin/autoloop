@@ -1,8 +1,8 @@
 {
   "name": "autoloop",
   "displayName": "AutoLoop",
-  "version": "0.6.3",
-  "description": "Autonomous task-loop driver: an external Go driver runs a queue of cells, one fresh headless Claude session per cell, completion decided only by verify commands.",
+  "version": "0.7.0",
+  "description": "AutoLoop runs Claude Code and Codex tasks in fresh sessions, verifies results and replans toward a measurable goal.",
   "author": {
     "name": "Quin",
     "url": "https://github.com/AssassinQuin"
