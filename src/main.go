@@ -1,5 +1,5 @@
 // autoloop 驱动器入口：子命令分发与全局 -c 配置旗标。
-// 子命令集：init | validate | preflight | queue | run | status | stop。
+// 子命令集：init | validate | preflight | queue | run | status | stop | version。
 package main
 
 import (
@@ -7,8 +7,12 @@ import (
 	"os"
 )
 
-// driverVersion 由 build.sh 从 plugin.json 注入；go build 直编时为 dev。
-var driverVersion = "dev"
+// driverVersion / driverHash 由 build.sh 从 plugin.json 与 git commit 注入；
+// go build 直编时为 dev / none——版本分析以运行二进制自报为准，不凭路径猜。
+var (
+	driverVersion = "dev"
+	driverHash    = "none"
+)
 
 // cfgPath 是全局配置路径，由 -c 指定，缺省当前目录的 autoloop.json。
 var cfgPath = "autoloop.json"
@@ -48,6 +52,8 @@ func main() {
 		err = cmdStatus(args[1:])
 	case "stop":
 		err = cmdStop(args[1:])
+	case "version":
+		fmt.Printf("autoloop %s (commit %s)\n", driverVersion, driverHash)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", args[0])
 		usage()
@@ -60,5 +66,5 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: autoloop [-c <config>] init|validate|preflight|queue|run|status|stop")
+	fmt.Fprintln(os.Stderr, "usage: autoloop [-c <config>] init|validate|preflight|queue|run|status|stop|version")
 }

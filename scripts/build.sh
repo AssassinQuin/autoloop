@@ -6,6 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../src"
 
 mkdir -p ../dist/autoloop/bin ../dist/autoloop/dist-bin
+# 版本与 commit 经 ldflags 注入二进制：运行时 version 子命令/启动日志/每格提示词
+# 自报身份，模型与人都以二进制自报为准，不凭文件路径猜版本
+ver=$(python3 -c "import json;print(json.load(open('../.claude-plugin/plugin.json'))['version'])" 2>/dev/null || echo dev)
+hash=$(git rev-parse --short HEAD 2>/dev/null || echo none)
 for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
   goos=${target%%/*}
   goarch=${target##*/}
@@ -14,8 +18,7 @@ for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; d
   dir="../dist/autoloop/dist-bin/$goos-$goarch"
   mkdir -p "$dir"
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
-    ver=$(python3 -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['version'])" 2>/dev/null || echo dev)
-    go build -trimpath -ldflags="-s -w -X main.driverVersion=$ver" -o "$dir/$name" .
+    go build -trimpath -ldflags="-s -w -X main.driverVersion=$ver -X main.driverHash=$hash" -o "$dir/$name" .
   echo "built $goos-$goarch"
 done
 

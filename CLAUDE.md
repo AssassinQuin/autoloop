@@ -20,7 +20,7 @@ cd src && go test -run TestE2EBRedStops -v   # 跑单个测试
 claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清单校验（两处都要过）
 ```
 
-子命令七个：`init | validate | preflight | queue(list/add/rm) | run | status | stop`；`-c` 指配置，缺省 `./autoloop.json`。`init` 给新项目铺骨架：探测本机 claude/shell/MCP/插件（探测到的 MCP 直接进 agent.mcp_allow），生成 private/autoloop 配置与绑定/代码角色纪律册骨架（单元测试是第一交付物）+ `.claude/agents` 子 agent 种子（`autoloop-` 前缀；目录即注册表，增删改文件即注册，MCP/skill 能力归项目改文件装配）；已有配置一律不碰，详细 agent 角色配置归各项目。
+子命令八个：`init | validate | preflight | queue(list/add/rm) | run | status | stop | version`；`-c` 指配置，缺省 `./autoloop.json`。`version` 打印二进制注入的版本与 commit（`version`/启动日志/每格提示词三处自报身份，排障以运行二进制自报为准）。`init` 给新项目铺骨架：探测本机 claude/shell/MCP/插件（探测到的 MCP 直接进 agent.mcp_allow），生成 private/autoloop 配置与绑定/代码角色纪律册骨架（单元测试是第一交付物）+ `.claude/agents` 子 agent 种子（`autoloop-` 前缀；目录即注册表，增删改文件即注册，MCP/skill 能力归项目改文件装配）；已有配置一律不碰，详细 agent 角色配置归各项目。
 
 ## 架构（需要跨文件读才明白的部分）
 

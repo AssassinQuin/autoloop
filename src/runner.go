@@ -443,7 +443,7 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 		if r.cfg.MaxCostUSD > 0 {
 			runtimeNote += fmt.Sprintf("\n- 费用闸：$%.2f 触顶停机（已花 $%.2f，%.0f%%）", r.cfg.MaxCostUSD, r.queue.CostUSD, r.queue.CostUSD/r.cfg.MaxCostUSD*100)
 		}
-		runtimeNote += "\n- 驱动器版本：" + driverVersion
+		runtimeNote += "\n- 驱动器版本：" + driverVersion + "（commit " + driverHash + "）"
 		normalEnd, tail, logPath, tools, usage := RunAgentCell(ctx, r.cfg, cell, cell.Attempts, lastFailNote(cell), selfExe, r.logf, runtimeNote)
 		// 复盘/拆解格没有放弃通道：「现状不改/不值得拆」是合法结论，GIVEUP 文件不当生死判据
 		if _, err := os.Stat(giveupPath); err == nil && cell.Kind != "retro" && cell.Kind != "plan" {
@@ -536,6 +536,8 @@ func Run(ctx context.Context, cfgPath string) error {
 	defer release()
 
 	selfExe, _ := os.Executable()
+	// 启动即自报身份：排障时 journal 首行就能对上「哪份二进制在跑」
+	r.logf("驱动器启动：版本 %s（commit %s）", driverVersion, driverHash)
 	r.lastReport = time.Now() // 定期报告的时钟起点（内存态，重启重算）
 
 	// 新一次 run = 重新发车：残留的 STOP 与旧面板清掉，否则上次停机后永远起不来

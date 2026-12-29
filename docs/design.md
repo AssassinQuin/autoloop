@@ -204,7 +204,7 @@ autoloop/
 19. `team` 段退役，模型分层收敛进 `agents` 注册表内置角色 worker/planner（一处表达，删糖衣层）；init 的子 agent 种子改插件模板数据（templates/agents/，占位替换），种子正文兜底内置；绑定模板铺标准流程约定（decompose 拆解、复盘回灌落点、分层配法）。（负责人 2026-12-28 指令「按推荐做①③：team 段退役 + init 模板化 + 标准流程绑定模板」）
 20. verify 墙钟可配：顶层 `verify_timeout_sec`（秒，正整数，缺省 300）——agent/run 格 verify 闸门共用；stopIf 快检维持 300s。起因：B 类两遍幂等验收 ≥860s，写死 300s 数学上不可能过（b3-3 giveup 实证）。（负责人 2026-12-29 授权自主修复）
 21. verify 红因显性化：超时红记 `verify timeout (limit X)`，与退出码红区分——裸 exit=-1 与真失败同码曾把可配性问题伪装成普通红格，三连红才挖出根因。（2026-12-29 流程复盘裁决）
-22. 运行参数快照进每格提示词：verify 上限、费用闸百分比、驱动器版本随提示词注入——格子判断红因与预算以发车时点参数为准，不凭过期 journal 认知行动（attempt-4 凭旧认知 giveup 实证）。（2026-12-29 流程复盘裁决）
+22. 运行参数快照进每格提示词：verify 上限、费用闸百分比、驱动器版本与 commit 随提示词注入——格子判断红因与预算、确认「哪份二进制在跑」以发车时点参数为准，不凭过期 journal 认知行动（attempt-4 凭旧认知 giveup 实证）。（2026-12-29 流程复盘裁决）
 23. 配置热重载：格边界重读 autoloop.json 的安全键（费用闸/verify 上限/复盘节奏/复盘上限/补格窗口/通知/agents 注册表/mcp_allow），启动期绑定键（cmd/workdir/binding/权限模式）不热载；解析失败保留旧值记驱动器日志，不停机。角色校验仍由 spawn 时检查兜底。（2026-12-29 流程复盘裁决）
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
@@ -282,7 +282,7 @@ autoloop/
 
 **决定：单通道 = 插件仓库本身。** 不另设 GitHub Releases 渠道——官方未背书 Release 资产 URL 做 archive 源，多一条通道多一份漂移。
 
-- **版本号**：只写在 plugin.json 的 `version`（官方推荐二选一：每次发版 bump，或两边都不写随 commit；两边都写时 plugin.json 胜出且 validate 警告）。`scripts/build.sh` 读它经 `-ldflags` 注入二进制；`autoloop version` 打印，`status` 露出版本行；git tag `v<version>` 镜像。
+- **版本号**：只写在 plugin.json 的 `version`（官方推荐二选一：每次发版 bump，或两边都不写随 commit；两边都写时 plugin.json 胜出且 validate 警告）。`scripts/build.sh` 读它连同 commit short hash 一起经 `-ldflags` 注入二进制；`autoloop version` 打印「版本 + commit」，run 启动日志首行自报同一身份，每格提示词运行参数快照也带版本与 commit——模型分析「当前哪份二进制在跑」以运行二进制自报为准，不凭路径猜；git tag `v<version>` 镜像。
 - **bin/ 入库**（推翻第 6 节与 §12 设计者自定的「不进 git」）：`bin/autoloop-darwin-arm64`、`bin/autoloop-linux-amd64`、`bin/autoloop-windows-amd64.exe` 三个平台产物 + `bin/autoloop` 启动脚本（POSIX shell，按 `uname` 选产物再 exec——bin/ 不做平台分发是官方明说的，选型靠启动脚本）。普通 blob，禁 LFS；每次发版约 +6 MB 历史，可接受。
 - **发版**：开发机 `scripts/release.sh`：bump plugin.json → build.sh 产物写入 bin/ → commit「release vX.Y.Z」→ 打 tag → push。GitHub Actions 在 tag 上跑三平台测试矩阵（ubuntu/macos/windows × UTC/Asia/Shanghai/America/New_York）作闸门，红了删 tag 修完重来；CI 不回写仓库。
 - **更新**：目标机一次 `/plugin marketplace add <owner>/autoloop`。默认手动 `claude plugin update autoloop@<marketplace>`；要自动，用户在 `/plugin` → Marketplaces 里打开 auto-update（开启后每个交互会话首条消息后随机 ≤10 分钟刷新一次）。插件侧无法替用户开启，README 写明这两条。
