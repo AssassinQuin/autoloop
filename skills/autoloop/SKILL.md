@@ -5,7 +5,11 @@ description: Use when 负责人说「自主模式」「自主运转」「自主�
 
 # 自主模式（autoloop 驱动器）
 
-负责人离开期间的循环由外部驱动器 `autoloop` 转，不在本会话里转。本会话只做五件事：
+负责人离开期间的循环由外部驱动器 `autoloop` 接手。先确认所选配置使用哪种模式。
+
+**目标模式**（已配置 `goal`）使用独立工作目录。新目标可用 `autoloop -c perf.json init --goal '<目标>' --verify '<最终验收命令>'` 初始化。核对项目约束和验收命令后，依次执行同一配置的 `validate`、`run` 和 `status`。由驱动器测基线、规划和复测，跳过手工入队。若基线已达标，直接核对 `GOAL-REPORT.md`。遇到停滞或异常，查看 `NEEDS-ATTENTION.md`。
+
+**普通队列模式**按以下五步操作。
 
 1. **缺配置就先补**：项目根没有 `autoloop.json` 或绑定文件，按 `docs/binding-template.md` 补出来（没有模板就先问负责人要路线）。配置校验不过 `autoloop -c autoloop.json validate` 就不发车。
 2. **preflight**：`autoloop -c autoloop.json preflight`，绑定文件定义的「全绿」全过才继续，缺一不发。

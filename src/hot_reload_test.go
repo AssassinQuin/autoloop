@@ -21,12 +21,12 @@ func TestVerifyFailNote(t *testing.T) {
 }
 
 // 测什么：运行参数快照进提示词且含三类读数。
-// 输入：带快照与不带两种调用。期望：带时出现专节与上限/费用/版本行；不带时整节缺席。
+// 输入：带快照与不带两种调用。期望：带时出现专节与上限/版本行；不带时整节缺席。
 func TestBuildPromptRuntimeNote(t *testing.T) {
 	cell := &Cell{ID: "c1", Kind: "agent", Verify: "true", Title: "t", Brief: "b", Status: "pending"}
-	note := "- verify 闸门上限：20m0s\n- 费用闸：$250.00 触顶停机（已花 $10.00，4%）\n- 驱动器版本：0.6.2"
+	note := "- verify 闸门上限：20m0s\n- 驱动器版本：0.6.2"
 	p := BuildPrompt("R", "B", "", cell, 1, "", "/exe", "/gv", note)
-	for _, want := range []string{"运行参数快照", "20m0s", "$250.00", "0.6.2"} {
+	for _, want := range []string{"运行参数快照", "20m0s", "0.6.2"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("快照缺 %s", want)
 		}
@@ -42,7 +42,7 @@ func TestBuildPromptRuntimeNote(t *testing.T) {
 func TestReloadHotSafeKeys(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "cfg.json")
-	oldJSON := `{"workdir":"wd","binding":"b.md","shell":"/bin/bash","max_cost_usd":100,
+	oldJSON := `{"workdir":"wd","binding":"b.md","shell":"/bin/bash",
 		"agent":{"cmd":"claude -p","permission_mode":"auto","mcp_allow":["a"],"model":"m1"}}`
 	if err := os.WriteFile(cfgPath, []byte(oldJSON), 0o644); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestReloadHotSafeKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newJSON := `{"workdir":"wd","binding":"b.md","shell":"/bin/bash","max_cost_usd":250,"verify_timeout_sec":1200,"retro_every":5,
+	newJSON := `{"workdir":"wd","binding":"b.md","shell":"/bin/bash","verify_timeout_sec":1200,"retro_every":5,
 		"agent":{"cmd":"claude --dangerously-skip-permissions -p","permission_mode":"auto","mcp_allow":["a","b"]}}`
 	if err := os.WriteFile(cfgPath, []byte(newJSON), 0o644); err != nil {
 		t.Fatal(err)
@@ -59,8 +59,8 @@ func TestReloadHotSafeKeys(t *testing.T) {
 	if err := reloadHot(&cfg, cfgPath); err != nil {
 		t.Fatalf("热重载: %v", err)
 	}
-	if cfg.MaxCostUSD != 250 || cfg.VerifyTimeout != 1200*time.Second || cfg.RetroEvery != 5 {
-		t.Fatalf("安全键未更新: cost=%v timeout=%v retro=%v", cfg.MaxCostUSD, cfg.VerifyTimeout, cfg.RetroEvery)
+	if cfg.VerifyTimeout != 1200*time.Second || cfg.RetroEvery != 5 {
+		t.Fatalf("安全键未更新: timeout=%v retro=%v", cfg.VerifyTimeout, cfg.RetroEvery)
 	}
 	if got := cfg.Agent.MCPAllow; len(got) != 2 || got[1] != "b" {
 		t.Fatalf("mcp_allow 未更新: %v", got)
@@ -74,7 +74,7 @@ func TestReloadHotSafeKeys(t *testing.T) {
 	if err := reloadHot(&cfg, cfgPath); err == nil {
 		t.Fatal("坏配置必须报错")
 	}
-	if cfg.MaxCostUSD != 250 {
-		t.Fatalf("坏配置后旧值必须保留，cost=%v", cfg.MaxCostUSD)
+	if cfg.VerifyTimeout != 1200*time.Second {
+		t.Fatalf("坏配置后旧值必须保留，timeout=%v", cfg.VerifyTimeout)
 	}
 }

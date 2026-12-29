@@ -15,15 +15,16 @@ const notifyTimeout = 30 * time.Second
 
 // NotifyEvent 是交给通知命令的结构化事件（一行 JSON，stdin）。
 type NotifyEvent struct {
-	Event   string  `json:"event"` // cell-done / cell-red / stopped / retro / report / binary-swapped
-	CellID  string  `json:"cell_id,omitempty"`
-	Title   string  `json:"title,omitempty"`
-	Attempt int     `json:"attempt,omitempty"`
-	CostUSD float64 `json:"cost_usd,omitempty"` // 格级事件=本格会话用量；stopped/report=队列累计
-	Tail    string  `json:"tail,omitempty"`     // 验证输出尾部 / 复盘改动摘要 / journal 尾部（report）
-	Reason  string  `json:"reason,omitempty"`   // stopped：停机原因
-	Detail  string  `json:"detail,omitempty"`   // stopped：细节
-	Panel   string  `json:"panel"`              // 当前面板文本
+	Event        string `json:"event"` // cell-done / cell-red / stopped / retro / report / binary-swapped
+	CellID       string `json:"cell_id,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Attempt      int    `json:"attempt,omitempty"`
+	InputTokens  int64  `json:"input_tokens,omitempty"`
+	OutputTokens int64  `json:"output_tokens,omitempty"`
+	Tail         string `json:"tail,omitempty"`   // 验证输出尾部 / 复盘改动摘要 / journal 尾部（report）
+	Reason       string `json:"reason,omitempty"` // stopped：停机原因
+	Detail       string `json:"detail,omitempty"` // stopped：细节
+	Panel        string `json:"panel"`            // 当前面板文本
 }
 
 // sendNotify 把事件交给通知命令。cfg.Notify 为空=关，直接返回。
@@ -64,7 +65,7 @@ func (r *runner) notifyFail(cellID, msg string) {
 // notifyCell 格级事件（cell-done / cell-red / retro）的统一入口。
 func (r *runner) notifyCell(event string, cell *Cell, oc outcome) {
 	r.sendNotify(NotifyEvent{Event: event, CellID: cell.ID, Title: cell.Title,
-		Attempt: cell.Attempts, CostUSD: oc.usage.CostUSD, Tail: oc.tail})
+		Attempt: cell.Attempts, InputTokens: oc.usage.InputTokens, OutputTokens: oc.usage.OutputTokens, Tail: oc.tail})
 }
 
 // reportDue 定期报告到点判断：report_minutes=0 关。「定期」以格为界（驱动器单线程，
@@ -76,7 +77,7 @@ func (r *runner) reportDue() bool {
 
 // sendReport 定期进度报告：当前面板 + 最近几条 journal。纯驱动器动作。
 func (r *runner) sendReport() {
-	r.sendNotify(NotifyEvent{Event: "report", CostUSD: r.queue.CostUSD,
+	r.sendNotify(NotifyEvent{Event: "report", InputTokens: r.queue.InputTokens, OutputTokens: r.queue.OutputTokens,
 		Tail: r.journalTail(10)})
 	r.lastReport = time.Now()
 }

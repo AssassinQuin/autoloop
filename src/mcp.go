@@ -37,6 +37,9 @@ var (
 // resolveMCPAllow 按名单逐名解析 server 定义；缺的名字进 missing 并返回错误——
 // 调用方必须显性失败（validate 拦下、格子报 infra），绝不静默降级。
 func resolveMCPAllow(names []string) (map[string]any, []string, error) {
+	if len(names) == 0 {
+		return map[string]any{}, nil, nil
+	}
 	user := readUserMCPServers(userClaudeJSONPath())
 	plugins := readPluginMCPServers(pluginsCachePath())
 	defs := map[string]any{}
@@ -175,13 +178,22 @@ func writeTempJSON(workdir, pattern string, v any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return writeTempData(workdir, pattern, data)
+}
+
+func writeTempData(workdir, pattern string, data []byte) (string, error) {
 	f, err := os.CreateTemp(workdir, pattern)
 	if err != nil {
 		return "", err
 	}
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		f.Close()
+		os.Remove(f.Name())
 		return "", err
 	}
-	return f.Name(), f.Close()
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }

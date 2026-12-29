@@ -20,7 +20,7 @@ const logTimeLayout = "2006-01-02 15:04:05"
 // Cell 是队列里的一格任务。
 // Kind: run（跑 cmd）/ agent（起一个全新短会话）/ refill（补格）/ retro（复盘）/
 // plan（拆解）——后三类是驱动器内置格，判级都在驱动器。
-// Status: pending/running/done/red/blocked——只有驱动器写。
+// Status: pending/running/done/red/blocked/measuring/evaluated/superseded——只有驱动器写。
 type Cell struct {
 	ID         string   `json:"id"`
 	Kind       string   `json:"kind"`
@@ -33,6 +33,8 @@ type Cell struct {
 	Model      string   `json:"model,omitempty"`     // 模型逐格覆盖；空=按角色分层回落（worker/planner）
 	Agent      string   `json:"agent,omitempty"`     // 角色名（agents 注册表或内置 worker/planner）；空=按 kind 缺省
 	Decompose  bool     `json:"decompose,omitempty"` // 大任务标记：轮到前先插 plan 格拆解；plan 结论后由驱动器清除
+	Handoff    string   `json:"handoff,omitempty"`   // 只允许引用排在本格之前的任务
+	Summary    string   `json:"summary,omitempty"`   // 已验收 agent 的交接摘要
 	PlanFor    string   `json:"plan_for,omitempty"`  // plan 格专用：被拆格的 id
 	Status     string   `json:"status"`
 	Retries    int      `json:"retries"`
@@ -41,15 +43,19 @@ type Cell struct {
 	History    []string `json:"history"`
 }
 
+func (c *Cell) canHandOff() bool {
+	return (c.Kind == "run" || c.Kind == "agent") && c.Verify != "" && !c.Decompose
+}
+
 // Queue 是 queue.json 的解析结果。Attempts 是驱动器执行尝试的总数，重启续计。
-// CostUSD/InputTokens/OutputTokens 与缓存读写 token 是成本账本的累计（result 事件的用量；键缺席不计）。
+// InputTokens/OutputTokens 与缓存读写 token 记录累计用量（result 事件的用量；键缺席不计）。
 type Queue struct {
-	Cells        []*Cell `json:"cells"`
-	Attempts     int     `json:"attempts"`
-	Retros       int     `json:"retros,omitempty"` // 已插入的复盘格总数（跨重启续计，max_retros 闸）
-	CostUSD      float64 `json:"cost_usd,omitempty"`
-	InputTokens  int64   `json:"input_tokens,omitempty"`
-	OutputTokens int64   `json:"output_tokens,omitempty"`
+	Goal         *GoalState `json:"goal,omitempty"`
+	Cells        []*Cell    `json:"cells"`
+	Attempts     int        `json:"attempts"`
+	Retros       int        `json:"retros,omitempty"` // 已插入的复盘格总数（跨重启续计，max_retros 闸）
+	InputTokens  int64      `json:"input_tokens,omitempty"`
+	OutputTokens int64      `json:"output_tokens,omitempty"`
 
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens,omitempty"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
@@ -103,6 +109,7 @@ func LoadQueue(path string) (*Queue, error) {
 	// agent 格 verify 可空是已实现语义（会话正常结束即过），不在此拦。
 	var probs []string
 	seenIDs := map[string]bool{}
+	sources := map[string]bool{}
 	for _, c := range q.Cells {
 		if c.ID == "" {
 			probs = append(probs, "cell with empty id")
@@ -111,6 +118,10 @@ func LoadQueue(path string) (*Queue, error) {
 		if seenIDs[c.ID] {
 			probs = append(probs, fmt.Sprintf("cell %s: duplicate id", c.ID))
 		}
+		if c.Handoff != "" && (c.Kind != "agent" || !sources[c.Handoff]) {
+			probs = append(probs, fmt.Sprintf("cell %s: handoff requires an earlier verified task definition: %s", c.ID, c.Handoff))
+		}
+		sources[c.ID] = c.canHandOff()
 		seenIDs[c.ID] = true
 		// id 进文件名（GIVEUP-<id>.md、logs/<id>.log）——带路径分隔符会把文件写出 workdir
 		if strings.ContainsAny(c.ID, "/\\") || strings.HasPrefix(c.ID, ".") {
@@ -175,6 +186,9 @@ func AcquireLock(workdir string) (func(), error) {
 // JournalEntry 是 journal.jsonl 的一行。
 // Kind: pass / cell-red / infra / giveup / refill-miss。
 type JournalEntry struct {
+	Role         string   `json:"role,omitempty"`
+	Provider     string   `json:"provider,omitempty"`
+	Model        string   `json:"model,omitempty"`
 	Ts           string   `json:"ts"`
 	Cell         string   `json:"cell"`
 	Attempt      int      `json:"attempt"`
@@ -182,7 +196,6 @@ type JournalEntry struct {
 	Exit         *int     `json:"exit,omitempty"`
 	Note         string   `json:"note,omitempty"`
 	ToolsUsed    []string `json:"tools_used,omitempty"` // 本次会话用过的工具名（去重、保序）；只加字段，旧条目不受影响
-	CostUSD      float64  `json:"cost_usd,omitempty"`   // 会话用量（成本账本）；run 格/旧条目缺席
 	InputTokens  int64    `json:"input_tokens,omitempty"`
 	OutputTokens int64    `json:"output_tokens,omitempty"`
 

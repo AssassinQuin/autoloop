@@ -107,17 +107,17 @@ func TestPlanLiveCountAndJournal(t *testing.T) {
 	if got := r.queue.LiveCount(); got != 1 {
 		t.Fatalf("LiveCount must exclude plan cells: %d", got)
 	}
-	// plan 的 pass：journal 记 plan 类别，不喂复盘节奏，进成本账本
+	// plan 的 pass：journal 记 plan 类别，不喂复盘节奏，累计 Token 用量
 	cell := &Cell{ID: "plan-a", Kind: "plan", Status: "running"}
-	stop := r.applyOutcome(cell, outcome{kind: "pass", usage: SessionUsage{CostUSD: 0.2}})
+	stop := r.applyOutcome(cell, outcome{kind: "pass", usage: SessionUsage{InputTokens: 12}})
 	if stop != "" || cell.Status != "done" {
 		t.Fatalf("plan normal end should pass: stop=%q status=%s", stop, cell.Status)
 	}
 	if r.completions != 0 || r.retroArmed {
 		t.Fatalf("plan must not feed retro trigger: completions=%d armed=%v", r.completions, r.retroArmed)
 	}
-	if r.queue.CostUSD != 0.2 {
-		t.Fatalf("plan usage must enter the ledger: %v", r.queue.CostUSD)
+	if r.queue.InputTokens != 12 {
+		t.Fatalf("plan usage must enter the ledger: %v", r.queue.InputTokens)
 	}
 	if kinds := readJournalKinds(t, r); len(kinds) != 1 || kinds[0] != "plan" {
 		t.Fatalf("plan pass journals as plan kind: %v", kinds)

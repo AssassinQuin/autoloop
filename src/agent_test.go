@@ -64,16 +64,16 @@ func agentCell() *Cell {
 }
 
 func TestExtractUsage(t *testing.T) {
-	// 成本账本取数：result 事件里的 total_cost_usd 与 usage 输入/输出/缓存 token；
+	// Token 用量取数：result 事件里的 usage 输入/输出/缓存 token；
 	// 键缺席或类型不对一律取零——用量是观测数据，缺了不影响完成判定。
-	// 输入：usage 带全部五个键；期望：五个值都进 SessionUsage，缓存键缺席时为零
+	// 输入：usage 带四类 token；期望：四个值都进 SessionUsage，缓存键缺席时为零
 	m := map[string]any{
 		"type":           "result",
 		"total_cost_usd": 0.5,
 		"usage":          map[string]any{"input_tokens": 10.0, "output_tokens": 20.0, "cache_read_input_tokens": 99.0, "cache_creation_input_tokens": 77.0},
 	}
 	u := extractUsage(m)
-	if u.CostUSD != 0.5 || u.InputTokens != 10 || u.OutputTokens != 20 {
+	if u.InputTokens != 10 || u.OutputTokens != 20 {
 		t.Fatalf("usage extraction broken: %+v", u)
 	}
 	if u.CacheReadInputTokens != 99 || u.CacheCreationInputTokens != 77 {
@@ -146,6 +146,17 @@ func TestAgentCellFlagsInCommand(t *testing.T) {
 	for _, want := range []string{"--max-turns 2", "--output-format stream-json --verbose", "--permission-mode auto", "--disallowedTools AskUserQuestion"} {
 		if !strings.Contains(a, want) {
 			t.Fatalf("command flags missing %q: %s", want, a)
+		}
+	}
+}
+
+// 结束判定｜只收到初始化、工具事件或 stderr 伪结果｜均不可进入验收。
+func TestClaudeIncompleteStream(t *testing.T) {
+	for _, body := range []string{`{"type":"system","subtype":"init"}`, `{"type":"assistant"}`} {
+		cfg, exe := fakeEnv(t, body, "0")
+		cfg.Agent.Cmd = "echo '{\"type\":\"result\"}' >&2; " + cfg.Agent.Cmd
+		if ok, _, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", exe, nil, ""); ok {
+			t.Fatal(body)
 		}
 	}
 }

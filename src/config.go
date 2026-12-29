@@ -7,23 +7,33 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 )
 
+var legacyBudgetWarning sync.Once
+
 // AgentCfg 是每格短会话的调用参数。
 type AgentCfg struct {
-	Cmd             string   `json:"cmd"`
-	MaxTurns        int      `json:"max_turns"`
-	PermissionMode  string   `json:"permission_mode"`
-	AllowedTools    []string `json:"allowed_tools"`
-	DisallowedTools []string `json:"disallowed_tools"`
-	Model           string   `json:"model"`            // 全局模型；空=不传。cell.Model 可逐格覆盖
-	MCPAllow        []string `json:"mcp_allow"`        // 只挂名单里的 MCP server（驱动器自己解析）；空=完全不碰 MCP 配置
-	BundledSkills   bool     `json:"bundled_skills"`   // true=不干预（缺省）；false=驱动器生成 settings 关掉内置技能
-	ExtraArgs       []string `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）；逃生舱
-	MaxWallMinutes  int      `json:"max_wall_minutes"` // 墙钟预算（分钟），0=off；到点杀会话按失败重试
-	QuietMinutes    int      `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
-	RulesFile       string   `json:"-"`                // 角色生效的纪律册路径；由角色覆盖解析，序列化不落盘
+	RetryModel      string              `json:"retry_model"`
+	ContextChars    int                 `json:"context_chars"`
+	SubagentMCP     map[string][]string `json:"subagent_mcp"`
+	SubagentModels  map[string]string   `json:"subagent_models"`
+	Provider        string              `json:"provider"`
+	Sandbox         string              `json:"sandbox"`
+	Cmd             string              `json:"cmd"`
+	MaxTurns        int                 `json:"max_turns"`
+	PermissionMode  string              `json:"permission_mode"`
+	AllowedTools    []string            `json:"allowed_tools"`
+	DisallowedTools []string            `json:"disallowed_tools"`
+	Model           string              `json:"model"`            // 全局模型；空=不传。cell.Model 可逐格覆盖
+	MCPAllow        []string            `json:"mcp_allow"`        // 缺省沿用 CLI，显式空数组禁用全部配置服务
+	BundledSkills   bool                `json:"bundled_skills"`   // true=不干预（缺省）；false=驱动器生成 settings 关掉内置技能
+	ExtraArgs       []string            `json:"extra_args"`       // 逐字追加到 spawn 参数末尾（内置旗标之后）；逃生舱
+	MaxWallMinutes  int                 `json:"max_wall_minutes"` // 墙钟预算（分钟），0=off；到点杀会话按失败重试
+	QuietMinutes    int                 `json:"quiet_minutes"`    // 无 tool_use 静默告警阈值（分钟），0=off
+	RulesFile       string              `json:"-"`                // 角色生效的纪律册路径；由角色覆盖解析，序列化不落盘
 }
 
 // AdmitCfg 是机器守护命令与等待口径。
@@ -35,6 +45,7 @@ type AdmitCfg struct {
 
 // Config 是 autoloop.json 的解析结果。
 type Config struct {
+	Goal          *GoalConfig
 	Workdir       string
 	Binding       string
 	Shell         string
@@ -52,7 +63,6 @@ type Config struct {
 	MaxRetros     int                  // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
 	Notify        string               // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
 	ReportMinutes int                  // 定期进度报告墙钟间隔（分钟）；0=关
-	MaxCostUSD    float64              // 费用闸：队列累计成本触顶（美元）即停机；0=关
 	VerifyTimeout time.Duration        // verify 墙钟上限；0=缺省 300s。长验收（两遍幂等脚本）按项目配大
 	Agents        map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖，模型分层也归这里
 }
@@ -72,6 +82,7 @@ const (
 )
 
 type rawConfig struct {
+	Goal             *GoalConfig          `json:"goal"`
 	Workdir          *string              `json:"workdir"`
 	Binding          *string              `json:"binding"`
 	Shell            *string              `json:"shell"`
@@ -88,32 +99,37 @@ type rawConfig struct {
 	MaxRetros        *int                 `json:"max_retros"`
 	Notify           *string              `json:"notify"`
 	ReportMinutes    *int                 `json:"report_minutes"`
-	MaxCostUSD       *float64             `json:"max_cost_usd"`
 	VerifyTimeoutSec *int                 `json:"verify_timeout_sec"`
 	Agents           map[string]*rawAgent `json:"agents"` // 角色注册表：角色名 → agent 段的稀疏覆盖
 }
 
 type rawAgent struct {
-	Cmd             *string  `json:"cmd"`
-	MaxTurns        *int     `json:"max_turns"`
-	PermissionMode  *string  `json:"permission_mode"`
-	AllowedTools    []string `json:"allowed_tools"`
-	DisallowedTools []string `json:"disallowed_tools"`
-	ExtraArgs       []string `json:"extra_args"`
-	MaxWallMinutes  *int     `json:"max_wall_minutes"`
-	QuietMinutes    *int     `json:"quiet_minutes"`
-	Model           *string  `json:"model"`
-	MCPAllow        []string `json:"mcp_allow"`
-	BundledSkills   *bool    `json:"bundled_skills"`
-	RulesFile       *string  `json:"rules_file"` // 角色专用纪律册；仅 agents 段用，全局 agent 段不认
+	RetryModel      *string             `json:"retry_model"`
+	ContextChars    *int                `json:"context_chars"`
+	SubagentMCP     map[string][]string `json:"subagent_mcp"`
+	SubagentModels  map[string]string   `json:"subagent_models"`
+	Provider        *string             `json:"provider"`
+	Sandbox         *string             `json:"sandbox"`
+	Cmd             *string             `json:"cmd"`
+	MaxTurns        *int                `json:"max_turns"`
+	PermissionMode  *string             `json:"permission_mode"`
+	AllowedTools    []string            `json:"allowed_tools"`
+	DisallowedTools []string            `json:"disallowed_tools"`
+	ExtraArgs       []string            `json:"extra_args"`
+	MaxWallMinutes  *int                `json:"max_wall_minutes"`
+	QuietMinutes    *int                `json:"quiet_minutes"`
+	Model           *string             `json:"model"`
+	MCPAllow        []string            `json:"mcp_allow"`
+	BundledSkills   *bool               `json:"bundled_skills"`
+	RulesFile       *string             `json:"rules_file"` // 角色专用纪律册；仅 agents 段用，全局 agent 段不认
 }
 
 // agentKnownKeys 是 agent 段与 agents 角色覆盖共用的合法键。
 var agentKnownKeys = map[string]bool{
-	"cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
+	"provider": true, "sandbox": true, "cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
 	"disallowed_tools": true, "extra_args": true, "max_wall_minutes": true,
 	"quiet_minutes": true, "model": true, "mcp_allow": true, "bundled_skills": true,
-	"rules_file": true,
+	"rules_file": true, "retry_model": true, "context_chars": true, "subagent_models": true, "subagent_mcp": true,
 }
 
 type rawAdmit struct {
@@ -143,7 +159,12 @@ func LoadConfig(path string) (Config, error) {
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
 		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
-		"agents": true,
+		"agents": true, "goal": true,
+	}
+	if _, legacy := keys["max_cost_usd"]; legacy {
+		legacyBudgetWarning.Do(func() {
+			fmt.Fprintln(os.Stderr, "warning: max_cost_usd has been removed and is ignored; use max_wall_minutes and max_attempts")
+		})
 	}
 	for k := range keys {
 		if !known[k] {
@@ -164,6 +185,7 @@ func LoadConfig(path string) (Config, error) {
 		known map[string]bool
 	}{
 		{"agent", keys["agent"], globalAgentKnown},
+		{"goal", keys["goal"], map[string]bool{"objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
 		{"admit", keys["admit"], map[string]bool{
 			"cmd": true, "interval_sec": true, "max_wait_sec": true,
 		}},
@@ -171,6 +193,9 @@ func LoadConfig(path string) (Config, error) {
 	for _, n := range nested {
 		if m, ok := n.value.(map[string]any); ok {
 			for k := range m {
+				if (k == "mcp_allow" || k == "subagent_mcp") && m[k] == nil {
+					errs = append(errs, n.name+"."+k+": null is not a policy")
+				}
 				if !n.known[k] {
 					errs = append(errs, fmt.Sprintf("%s: unknown key %q", n.name, k))
 				}
@@ -182,6 +207,9 @@ func LoadConfig(path string) (Config, error) {
 		for role, obj := range roleMap {
 			if m, ok := obj.(map[string]any); ok {
 				for k := range m {
+					if (k == "mcp_allow" || k == "subagent_mcp") && m[k] == nil {
+						errs = append(errs, "agents."+role+"."+k+": null is not a policy")
+					}
 					if !agentKnownKeys[k] {
 						errs = append(errs, fmt.Sprintf("agents.%s: unknown key %q", role, k))
 					}
@@ -209,6 +237,12 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, "shell: required")
 	} else {
 		cfg.Shell = *raw.Shell
+	}
+	cfg.Goal = raw.Goal
+	if cfg.Goal != nil {
+		if err := cfg.Goal.validate(); err != nil {
+			errs = append(errs, err.Error())
+		}
 	}
 	cfg.Env = raw.Env
 	cfg.Preflight = raw.Preflight
@@ -272,64 +306,20 @@ func LoadConfig(path string) (Config, error) {
 			cfg.VerifyTimeout = time.Duration(*raw.VerifyTimeoutSec) * time.Second
 		}
 	}
-	if raw.MaxCostUSD != nil {
-		if *raw.MaxCostUSD < 0 {
-			errs = append(errs, fmt.Sprintf("max_cost_usd: must be >= 0, got %g", *raw.MaxCostUSD))
-		} else {
-			cfg.MaxCostUSD = *raw.MaxCostUSD
-		}
-	}
 	cfg.Agents = raw.Agents
 
 	if raw.Agent == nil {
 		errs = append(errs, "agent: required")
 	} else {
-		if raw.Agent.Cmd == nil || *raw.Agent.Cmd == "" {
-			errs = append(errs, "agent.cmd: required")
-		} else {
-			cfg.Agent.Cmd = *raw.Agent.Cmd
-		}
-		if raw.Agent.PermissionMode == nil || *raw.Agent.PermissionMode == "" {
-			errs = append(errs, "agent.permission_mode: required")
-		} else if !permissionModes[*raw.Agent.PermissionMode] {
-			errs = append(errs, fmt.Sprintf("agent.permission_mode: %q not allowed (auto|acceptEdits|dontAsk|bypassPermissions)", *raw.Agent.PermissionMode))
-		} else {
-			cfg.Agent.PermissionMode = *raw.Agent.PermissionMode
-		}
-		if raw.Agent.MaxTurns != nil {
-			if *raw.Agent.MaxTurns < 1 {
-				errs = append(errs, fmt.Sprintf("agent.max_turns: must be >= 1, got %d", *raw.Agent.MaxTurns))
-			} else {
-				cfg.Agent.MaxTurns = *raw.Agent.MaxTurns
-			}
-		} else {
-			cfg.Agent.MaxTurns = defaultMaxTurns
-		}
-		cfg.Agent.AllowedTools = raw.Agent.AllowedTools
-		cfg.Agent.DisallowedTools = raw.Agent.DisallowedTools
-		cfg.Agent.ExtraArgs = raw.Agent.ExtraArgs
-		cfg.Agent.MCPAllow = raw.Agent.MCPAllow
-		cfg.Agent.BundledSkills = true // 缺省 true=不碰；显式 false 才生成 settings
-		if raw.Agent.BundledSkills != nil {
-			cfg.Agent.BundledSkills = *raw.Agent.BundledSkills
-		}
-		if raw.Agent.Model != nil {
-			cfg.Agent.Model = *raw.Agent.Model
-		}
-		if raw.Agent.MaxWallMinutes != nil {
-			if *raw.Agent.MaxWallMinutes < 0 {
-				errs = append(errs, fmt.Sprintf("agent.max_wall_minutes: must be >= 0, got %d", *raw.Agent.MaxWallMinutes))
-			} else {
-				cfg.Agent.MaxWallMinutes = *raw.Agent.MaxWallMinutes
+		cfg.Agent = applyOverrides(AgentCfg{Provider: "claude", MaxTurns: defaultMaxTurns, BundledSkills: true}, raw.Agent)
+		errs = append(errs, agentErrors("agent", cfg.Agent, raw.Agent)...)
+		for role, ov := range cfg.Agents {
+			if ov != nil {
+				a := applyOverrides(cfg.Agent, ov)
+				errs = append(errs, agentErrors("agents."+role, a, ov)...)
 			}
 		}
-		if raw.Agent.QuietMinutes != nil {
-			if *raw.Agent.QuietMinutes < 0 {
-				errs = append(errs, fmt.Sprintf("agent.quiet_minutes: must be >= 0, got %d", *raw.Agent.QuietMinutes))
-			} else {
-				cfg.Agent.QuietMinutes = *raw.Agent.QuietMinutes
-			}
-		}
+
 	}
 
 	if raw.Admit != nil {
@@ -409,7 +399,7 @@ func verifyFailNote(timedOut bool, code int, limit time.Duration) string {
 	return fmt.Sprintf("verify exit=%d", code)
 }
 
-// reloadHot 格边界热重载：只合安全键——逐格现读的字段（费用闸/verify 上限/复盘
+// reloadHot 格边界热重载：只合安全键——逐格现读的字段（verify 上限/复盘
 // 节奏/补格窗口/通知/角色注册表/mcp 白名单）。启动期绑定键（cmd/workdir/binding/
 // 权限模式）保持原值，热载不碰。配置解析失败返回错误，调用方保留旧值继续跑
 // ——热载失败降级为「本次 run 不热载」，不算故障不停机。
@@ -418,7 +408,21 @@ func reloadHot(cfg *Config, path string) error {
 	if err != nil {
 		return err
 	}
-	cfg.MaxCostUSD = fresh.MaxCostUSD
+	if cfg.Agent.Provider != fresh.Agent.Provider {
+		return fmt.Errorf("agent.provider changed: restart required")
+	}
+	// 热载后底座仍用启动值，校验真正生效的组合，防止收窄父名单后子角色越界。
+	base := cfg.Agent
+	base.MCPAllow = fresh.Agent.MCPAllow
+	base.SubagentMCP = fresh.Agent.SubagentMCP
+	if err := validateMCPPolicy(base); err != nil {
+		return err
+	}
+	for role, ov := range fresh.Agents {
+		if err := validateMCPPolicy(applyOverrides(base, ov)); err != nil {
+			return fmt.Errorf("agents.%s: %w", role, err)
+		}
+	}
 	cfg.VerifyTimeout = fresh.VerifyTimeout
 	cfg.RetroEvery = fresh.RetroEvery
 	cfg.MaxRetros = fresh.MaxRetros
@@ -426,6 +430,61 @@ func reloadHot(cfg *Config, path string) error {
 	cfg.Notify = fresh.Notify
 	cfg.ReportMinutes = fresh.ReportMinutes
 	cfg.Agents = fresh.Agents
-	cfg.Agent.MCPAllow = fresh.Agent.MCPAllow
+	cfg.Agent = base
 	return nil
+}
+
+// 对合并后的角色也做校验，避免某个角色绕过底座的权限与预算约束。
+func agentErrors(path string, a AgentCfg, raw *rawAgent) []string {
+	var errs []string
+	problem := func(msg string) { errs = append(errs, path+"."+msg) }
+	if err := validateMCPPolicy(a); err != nil {
+		problem(err.Error())
+	}
+	if a.ContextChars < 0 {
+		problem("context_chars: must be >= 0")
+	}
+	if a.RetryModel != "" && !validModelID(a.RetryModel) {
+		problem("retry_model: invalid model name")
+	}
+	for role, model := range a.SubagentModels {
+		if _, ok := helperRoles[role]; !ok {
+			problem("subagent_models." + role + ": expected lookup, coder or reviewer")
+		} else if !validModelID(model) || model == "inherit" {
+			problem("subagent_models." + role + ": explicit model required")
+		}
+	}
+	if strings.TrimSpace(a.Cmd) == "" {
+		problem("cmd: required")
+	}
+	if a.MaxWallMinutes < 0 {
+		problem("max_wall_minutes: must be >= 0")
+	}
+	if a.QuietMinutes < 0 {
+		problem("quiet_minutes: must be >= 0")
+	}
+	switch a.Provider {
+	case "claude":
+		if a.PermissionMode == "" {
+			problem("permission_mode: required")
+		} else if !permissionModes[a.PermissionMode] {
+			problem("permission_mode: not allowed (auto|acceptEdits|dontAsk|bypassPermissions)")
+		}
+		if a.MaxTurns < 1 {
+			problem("max_turns: must be >= 1")
+		}
+		if raw.Sandbox != nil {
+			problem("sandbox: only supported by codex")
+		}
+	case "codex":
+		if a.Sandbox != "read-only" && a.Sandbox != "workspace-write" {
+			problem("sandbox: expected read-only or workspace-write")
+		}
+		if raw.PermissionMode != nil || raw.MaxTurns != nil || raw.BundledSkills != nil || raw.AllowedTools != nil || raw.DisallowedTools != nil {
+			problem("provider: codex does not support permission_mode, max_turns, bundled_skills, allowed_tools or disallowed_tools")
+		}
+	default:
+		problem("provider: expected claude or codex")
+	}
+	return errs
 }

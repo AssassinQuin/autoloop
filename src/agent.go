@@ -1,6 +1,6 @@
 // agent 格执行：起一个全新的 headless 短会话。
 // 提示词永远走 stdin（中文与 GBK 控制台安全，spec 约束）；
-// 结果判定只认输出里能完整解析的 JSON——告警行混杂、exit 1 带结果都不误判。
+// 各 CLI 的会话结束判定由适配器处理，验收命令由驱动器执行。
 package main
 
 import (
@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -19,63 +18,44 @@ import (
 
 const defaultAgentTimeout = 7200 * time.Second
 
-// ExtractResultJSON 从混杂输出里提取第一个能完整解析且含 "type" 键的 JSON 对象。
-// 逐个 '{' 试解——Decoder 从偏移处读一个完整值，跨行 JSON 也能吃下。
-func ExtractResultJSON(out []byte) (map[string]any, bool) {
-	s := string(out)
-	for i := 0; i < len(s); i++ {
-		if s[i] != '{' {
-			continue
-		}
-		dec := json.NewDecoder(strings.NewReader(s[i:]))
-		var m map[string]any
-		if err := dec.Decode(&m); err != nil || m == nil {
-			continue
-		}
-		if _, ok := m["type"]; ok {
-			return m, true
-		}
-	}
-	return nil, false
+// 每格独占一个适配器，协议状态与临时文件不跨会话复用。
+type agentSession interface {
+	command(AgentCfg, string) (string, error)
+	observe(line string) (tools []string, logLine bool)
+	finish(exit int) (string, SessionUsage, error)
+	close()
 }
 
-// ExtractResultEvent 从 stream-json 输出里取最后一个 type=result 事件（完成判定只认它——
-// stream-json 首行是 init 事件，旧的首个 JSON 扫描会把 init 当结果）。没有显式 result
-// 事件时退回旧的混杂全量扫描（告警行混杂、单对象输出的历史形态兼容）。
-func ExtractResultEvent(out []byte) (map[string]any, bool) {
-	lines := strings.Split(string(out), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		ln := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(ln, "{") {
-			continue
-		}
-		var m map[string]any
-		if err := json.Unmarshal([]byte(ln), &m); err != nil || m == nil {
-			continue
-		}
-		if t, _ := m["type"].(string); t == "result" {
-			return m, true
-		}
+func newSession(provider string) agentSession {
+	if provider == "codex" {
+		return &codexStream{}
 	}
-	return ExtractResultJSON(out)
+	return &claudeSession{}
 }
 
-// SessionUsage 是一次会话的用量观测（成本账本取数来源）。
+func withModelAndArgs(cmd string, a AgentCfg) string {
+	if a.Model != "" {
+		cmd += " --model " + quoteIfNeeded(a.Model)
+	}
+	for _, arg := range a.ExtraArgs {
+		cmd += " " + arg
+	}
+	return cmd
+}
+
+// SessionUsage 是一次会话的用量观测。
 type SessionUsage struct {
-	CostUSD                  float64
+	Model                    string // 发车时请求的模型，不能根据判级后的 retries 倒推
 	InputTokens              int64
 	OutputTokens             int64
 	CacheReadInputTokens     int64
 	CacheCreationInputTokens int64
 }
 
-// extractUsage 从 result 事件对象里取 total_cost_usd 与 usage 的输入/输出/缓存读写 token。
+// extractUsage 从 result 事件对象里取 usage 的输入/输出/缓存读写 token。
 // 键缺席或类型不对一律取零——用量是观测数据，不是判定数据，缺了不影响完成判定。
 func extractUsage(m map[string]any) SessionUsage {
 	var u SessionUsage
-	if v, ok := m["total_cost_usd"].(float64); ok {
-		u.CostUSD = v
-	}
 	if um, ok := m["usage"].(map[string]any); ok {
 		if v, ok := um["input_tokens"].(float64); ok {
 			u.InputTokens = int64(v)
@@ -93,14 +73,17 @@ func extractUsage(m map[string]any) SessionUsage {
 	return u
 }
 
-// RunAgentCell 跑一个 agent 格：normalEnd=会话正常结束（有无 result JSON），
+// RunAgentCell 跑一个 agent 格：normalEnd=会话按协议正常结束，
 // 出错细节进 tail，日志落盘。轮数用满（exit 1+结果）也是 normalEnd——那是格子红。
-// tools 是本次会话用过的工具名（去重、保序）供审计；usage 是会话用量（成本账本）；
+// tools 是本次会话用过的工具名（去重、保序）供审计；usage 是会话 Token 用量；
 // logf 可为 nil（驱动器日志出口）。
 func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any), runtimeNote string) (normalEnd bool, tail string, logPath string, tools []string, usage SessionUsage) {
 	shell, err := ResolveShell(cfg.Shell)
 	if err != nil {
 		return false, "shell resolve: " + err.Error(), "", nil, SessionUsage{}
+	}
+	if !RoleKnown(cfg, roleFor(cell)) {
+		return false, "unknown agent role: " + roleFor(cell), "", nil, SessionUsage{}
 	}
 	eff := effectiveAgent(cfg, cell)
 	rules, err := readRulesAt(resolveRulesPath(cfg, cell), selfExe)
@@ -113,60 +96,29 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	giveupPath := filepath.Join(cfg.Workdir, "GIVEUP-"+cell.ID+".md")
 	// 踩坑本每次 spawn 现读——格子运行中改了坑本，下一个格子初始化就生效
-	prompt := BuildPrompt(string(rules), string(binding), loadLessons(cfg.LessonsFile), cell, attempt, lastFail, selfExe, giveupPath, runtimeNote)
+	runtimeNote += fmt.Sprintf("\n- 当前角色：%s（%s）", roleFor(cell), eff.Provider)
+	if cfg.Goal != nil {
+		runtimeNote += "\n- 固定目标：" + cfg.Goal.Objective + "。禁止操作队列、配置和验收标准。"
+	} else if cell.Kind == "plan" || cell.Kind == "refill" || cell.Kind == "retro" {
+		runtimeNote += "\n- 可分派角色：" + roleRoutes(cfg) + "。queue add --kind agent 可用 --agent 指定角色，用 --handoff <前格ID> 接收已验收结果。"
+	}
+	if len(eff.SubagentModels) > 0 {
+		runtimeNote += "\n- 会话内助手：" + helperList(eff) + "。简单任务直接完成；如确需派发，仅选对应助手，给最小范围和验收标准，勿重复读取或递归派发。"
+	}
+	prompt := BuildPrompt(string(rules), string(binding), contextTail(loadLessons(cfg.LessonsFile), eff.ContextChars), cell, attempt, contextTail(lastFail, eff.ContextChars), selfExe, giveupPath, runtimeNote)
 
-	// stream-json + verbose：边跑边吐 JSONL 事件，驱动器实时写 live log——
-	// 旧的 --output-format json 攒到最后才出结果，tail 的人全程看不到格内推进
-	cmd := eff.Cmd +
-		" --max-turns " + strconv.Itoa(eff.MaxTurns) +
-		" --output-format stream-json --verbose" +
-		" --permission-mode " + eff.PermissionMode
-	if len(eff.AllowedTools) > 0 {
-		cmd += " --allowedTools " + strings.Join(eff.AllowedTools, ",")
-	}
-	if len(eff.DisallowedTools) > 0 {
-		cmd += " --disallowedTools " + strings.Join(eff.DisallowedTools, ",")
-	}
-	// 模型选型：cell.Model 逐格覆盖；角色覆盖次之（含内置 worker/planner 分层，
-	// 配在 agents 注册表里）；最后回落 agent.model；都空则不传。模型名不硬编码
-	if model := cell.Model; model == "" {
-		model = eff.Model
-		if model == "" {
-			model = cfg.Agent.Model
-		}
-		if model != "" {
-			cmd += " --model " + model
-		}
-	} else {
-		cmd += " --model " + model
-	}
-	// MCP 白名单：驱动器自己解析每个名字的定义（user 级 → 插件清单），生成临时
-	// 配置（0600）再用 --strict-mcp-config 独占挂载——项目不再手写 mcp 配置文件。
-	// 解析不到 → 显性失败（validate 同样拦），绝不静默降级
-	if len(eff.MCPAllow) > 0 {
-		defs, _, err := resolveMCPAllow(eff.MCPAllow)
+	if eff.Provider == "codex" && eff.MCPAllow != nil {
+		flags, err := codexMCPFlags(ctx, cfg, eff)
 		if err != nil {
-			return false, "mcp_allow resolve: " + err.Error(), "", nil, SessionUsage{}
+			return false, err.Error(), "", nil, SessionUsage{}
 		}
-		mcpFile, err := writeTempJSON(cfg.Workdir, "mcp-allow-*.json", map[string]any{"mcpServers": defs})
-		if err != nil {
-			return false, "mcp config write: " + err.Error(), "", nil, SessionUsage{}
-		}
-		defer os.Remove(mcpFile) // 临时白名单可能含凭证，会话结束即删
-		cmd += " --strict-mcp-config --mcp-config " + quoteIfNeeded(mcpFile)
+		eff.Cmd += flags
 	}
-	// bundled_skills=false：驱动器生成最小 settings（0600），项目不再手写 settings 文件
-	if !eff.BundledSkills {
-		settingsFile, err := writeTempJSON(cfg.Workdir, "settings-agent-*.json", map[string]any{"disableBundledSkills": true})
-		if err != nil {
-			return false, "settings write: " + err.Error(), "", nil, SessionUsage{}
-		}
-		defer os.Remove(settingsFile)
-		cmd += " --settings " + quoteIfNeeded(settingsFile)
-	}
-	// extra_args 逐字追加在最末（负责人自己拼旗标，驱动器不解释不改写）
-	for _, a := range eff.ExtraArgs {
-		cmd += " " + a
+	session := newSession(eff.Provider)
+	defer session.close()
+	cmd, err := session.command(eff, cfg.Workdir)
+	if err != nil {
+		return false, err.Error(), "", nil, SessionUsage{}
 	}
 	env := envSlice(cfg.Env)
 	if runtime.GOOS == "windows" {
@@ -227,50 +179,38 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		fmt.Fprintf(live, "=== attempt %d %s ===\n", attempt, time.Now().Format(logTimeLayout))
 	}
 	out, code, timedOut, _ := RunViaShellStreamCtx(ctx, shell, cmd, root, env, []byte(prompt), timeout, func(ln string) {
-		if m, ok := decodeEvent(ln); ok {
-			// 节流：thinking_tokens 每 token 一行的增量不进 live log（其余事件照写）
-			if m["type"] == "system" && m["subtype"] == "thinking_tokens" {
-				return
-			}
-			if names := extractToolNames(m); len(names) > 0 {
-				tools = appendToolsDedup(tools, seenTools, names)
-				lastToolNano.Store(time.Now().UnixNano())
-			}
+		names, logLine := session.observe(ln)
+		if !logLine {
+			return
+		}
+		if len(names) > 0 {
+			tools = appendToolsDedup(tools, seenTools, names)
+			lastToolNano.Store(time.Now().UnixNano())
 		}
 		if liveErr == nil {
 			fmt.Fprintln(live, time.Now().Format(logTimeLayout)+" "+ln)
 		}
 	})
 
-	m, ok := ExtractResultEvent(out)
-	var u SessionUsage
-	if ok {
-		u = extractUsage(m)
-	}
-	normalEnd = ok && !timedOut
-	if normalEnd && resultLooksInfra(m) {
-		normalEnd = false
-		tail = "result carries is_error:true (session-level failure, not a cell failure)"
-	}
-	if !normalEnd && tail == "" {
-		tail = "no result JSON from agent session"
-		if timedOut {
-			// 预算砍与普通超时分开报；reason=budget-timeout 随 tail 进 journal note
-			tail = timeoutTail(budgetCut, eff.MaxWallMinutes, out)
-		}
-		tail += "\n" + lastLines(string(out), 20)
-	} else if normalEnd {
-		if r, isStr := m["result"].(string); isStr && r != "" {
-			tail = lastLines(r, 20)
-		} else {
-			tail = lastLines(string(out), 20)
+	message, u, sessionErr := session.finish(code)
+	u.Model = eff.Model
+	normalEnd = sessionErr == nil && !timedOut
+	switch {
+	case timedOut:
+		tail = timeoutTail(budgetCut, eff.MaxWallMinutes, out)
+	case sessionErr != nil:
+		tail = sessionErr.Error() + "\n" + lastLines(string(out), 20)
+	default:
+		tail = lastLines(message, 20)
+		if cfg.Goal != nil && cell.Kind == "plan" {
+			tail = message
 		}
 	}
 	var exitPtr *int
 	if !timedOut {
 		exitPtr = &code
 	}
-	header := "agent: " + cell.Title + "\nprompt bytes: " + fmt.Sprint(len(prompt))
+	header := "agent: " + cell.Title + "\nrole: " + roleFor(cell) + " provider: " + eff.Provider + " model: " + eff.Model + "\nprompt bytes: " + fmt.Sprint(len(prompt))
 	logPath, _ = WriteLog(cfg.Workdir, cell.ID, attempt, header, out, exitPtr, time.Since(started))
 	return normalEnd, tail, logPath, tools, u
 }
@@ -332,33 +272,6 @@ func decodeEvent(ln string) (map[string]any, bool) {
 	return m, true
 }
 
-// extractToolNames 从 stream 事件里取 tool_use 的工具名：覆盖 assistant 整消息
-// 与 content_block_start 两种形态。
-func extractToolNames(m map[string]any) []string {
-	var names []string
-	if m["type"] == "assistant" {
-		if msg, ok := m["message"].(map[string]any); ok {
-			if content, ok := msg["content"].([]any); ok {
-				for _, b := range content {
-					if blk, ok := b.(map[string]any); ok && blk["type"] == "tool_use" {
-						if n, _ := blk["name"].(string); n != "" {
-							names = append(names, n)
-						}
-					}
-				}
-			}
-		}
-	}
-	if m["type"] == "content_block_start" {
-		if blk, ok := m["content_block"].(map[string]any); ok && blk["type"] == "tool_use" {
-			if n, _ := blk["name"].(string); n != "" {
-				names = append(names, n)
-			}
-		}
-	}
-	return names
-}
-
 // appendToolsDedup 去重保序地合并工具名。
 func appendToolsDedup(tools []string, seen map[string]bool, names []string) []string {
 	for _, n := range names {
@@ -370,23 +283,6 @@ func appendToolsDedup(tools []string, seen map[string]bool, names []string) []st
 	return tools
 }
 
-// readRulesFile 按「可执行文件旁边上一级」找 rules.md：bin/autoloop → ../rules.md，
-// 仓库根与 dist/autoloop 布局都成立。
-// readRules 取规则全文：rules_file 配置优先（一等配置，不再绑死二进制位置——
-// 二进制拷走或换目录时配置路径不受影响）；未配置沿用 exeDir/../rules.md 现状。
-// resultLooksInfra 结果事件是否按基础设施故障处理。subtype 优先于 is_error：
-// 新版 claude 对「轮数用满」（error_max_turns）也带 is_error:true，而 §7.7 已定
-// 轮数用满算格子红（交给验证命令判定），不是基础设施故障；其余 is_error:true
-// （API/登录态类故障）仍是基础设施故障——会话正常退出但产物不可信，烧格子重试
-// 只会把坏格标成 blocked。
-func resultLooksInfra(m map[string]any) bool {
-	if st, _ := m["subtype"].(string); st == "error_max_turns" {
-		return false
-	}
-	isErr, _ := m["is_error"].(bool)
-	return isErr
-}
-
 // builtinRoles 内置角色名；agents 段可按同名覆盖其行为，未配置=纯回落。
 var builtinRoles = map[string]bool{"worker": true, "planner": true}
 
@@ -395,17 +291,40 @@ func RoleKnown(cfg Config, role string) bool {
 	return builtinRoles[role] || cfg.Agents[role] != nil
 }
 
-// registeredRoles 报错用的已注册角色清单（内置 + 项目自定义）。
-func registeredRoles(cfg Config) string {
+// roleNames 去重后的已注册角色清单（内置 + 项目自定义）。
+func roleNames(cfg Config) []string {
 	names := make([]string, 0, len(cfg.Agents)+2)
 	for name := range builtinRoles {
 		names = append(names, name)
 	}
-	for name := range cfg.Agents {
-		names = append(names, name)
+	for name, ov := range cfg.Agents {
+		if !builtinRoles[name] && ov != nil {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
-	return strings.Join(names, ",")
+	return names
+}
+
+func registeredRoles(cfg Config) string { return strings.Join(roleNames(cfg), ",") }
+
+func roleRoutes(cfg Config) string {
+	var routes []string
+	for _, name := range roleNames(cfg) {
+		a := effectiveAgent(cfg, &Cell{Agent: name})
+		label := name + "=" + a.Provider
+		if a.Model != "" {
+			label += "/" + a.Model
+		}
+		if a.Sandbox != "" {
+			label += " (" + a.Sandbox + ")"
+		}
+		if a.MCPAllow != nil {
+			label += " mcp=[" + strings.Join(a.MCPAllow, ",") + "]"
+		}
+		routes = append(routes, label)
+	}
+	return strings.Join(routes, ", ")
 }
 
 // roleFor 格子生效角色：格子自报优先，未写按 kind 取内置缺省。
@@ -425,6 +344,23 @@ func roleFor(cell *Cell) string {
 func applyOverrides(base AgentCfg, ov *rawAgent) AgentCfg {
 	if ov == nil {
 		return base
+	}
+	// 切换 CLI 时只沿用时间与上下文限制，防止模型、工具权限、额外参数串到另一个后端。
+	if ov.Provider != nil && *ov.Provider != base.Provider {
+		next := AgentCfg{Provider: *ov.Provider, MaxWallMinutes: base.MaxWallMinutes, QuietMinutes: base.QuietMinutes, ContextChars: base.ContextChars}
+		switch next.Provider {
+		case "codex":
+			next.Cmd = "codex exec"
+			next.Sandbox = "workspace-write"
+		case "claude":
+			next.Cmd = "claude -p"
+			next.MaxTurns = defaultMaxTurns
+			next.BundledSkills = true
+		}
+		base = next
+	}
+	if ov.Sandbox != nil {
+		base.Sandbox = *ov.Sandbox
 	}
 	if ov.Cmd != nil {
 		base.Cmd = *ov.Cmd
@@ -450,6 +386,18 @@ func applyOverrides(base AgentCfg, ov *rawAgent) AgentCfg {
 	if ov.QuietMinutes != nil {
 		base.QuietMinutes = *ov.QuietMinutes
 	}
+	if ov.SubagentMCP != nil {
+		base.SubagentMCP = ov.SubagentMCP
+	}
+	if ov.SubagentModels != nil {
+		base.SubagentModels = ov.SubagentModels
+	}
+	if ov.RetryModel != nil {
+		base.RetryModel = *ov.RetryModel
+	}
+	if ov.ContextChars != nil {
+		base.ContextChars = *ov.ContextChars
+	}
 	if ov.Model != nil {
 		base.Model = *ov.Model
 	}
@@ -467,7 +415,14 @@ func applyOverrides(base AgentCfg, ov *rawAgent) AgentCfg {
 
 // effectiveAgent 格子生效的 agent 参数：agent 段为底座、agents[角色] 稀疏覆盖。
 func effectiveAgent(cfg Config, cell *Cell) AgentCfg {
-	return applyOverrides(cfg.Agent, cfg.Agents[roleFor(cell)])
+	a := applyOverrides(cfg.Agent, cfg.Agents[roleFor(cell)])
+	// 只在验收红后切换。基础设施重试不改变模型，显式逐格指定始终优先。
+	if cell.Model != "" {
+		a.Model = cell.Model
+	} else if cell.Retries > 0 && a.RetryModel != "" {
+		a.Model = a.RetryModel
+	}
+	return a
 }
 
 // resolveRulesPath 角色专用纪律册 > 全局 rules_file > 空（exe 旁兜底由读取方处理）。

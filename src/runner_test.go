@@ -74,36 +74,35 @@ func TestLiveCountExcludesDoneBlockedRefill(t *testing.T) {
 }
 
 func TestApplyOutcomeAccumulatesUsage(t *testing.T) {
-	// 成本账本：会话用量随结论累计进队列（queue.json 唯一状态源，重启续计），
+	// Token 用量：会话用量随结论累计进队列（queue.json 唯一状态源，重启续计），
 	// journal 行同步带上本次用量
 	r := testRunner(t)
 	cell := &Cell{ID: "c1", Kind: "agent", Status: "running"}
-	r.applyOutcome(cell, outcome{kind: "pass", usage: SessionUsage{CostUSD: 0.5, InputTokens: 10, OutputTokens: 20}})
-	r.applyOutcome(cell, outcome{kind: "cell-red", usage: SessionUsage{CostUSD: 0.25, InputTokens: 5, OutputTokens: 8}})
-	if r.queue.CostUSD != 0.75 || r.queue.InputTokens != 15 || r.queue.OutputTokens != 28 {
-		t.Fatalf("usage should accumulate on the queue: cost=%v in=%v out=%v", r.queue.CostUSD, r.queue.InputTokens, r.queue.OutputTokens)
+	r.applyOutcome(cell, outcome{kind: "pass", usage: SessionUsage{InputTokens: 10, OutputTokens: 20}})
+	r.applyOutcome(cell, outcome{kind: "cell-red", usage: SessionUsage{InputTokens: 5, OutputTokens: 8}})
+	if r.queue.InputTokens != 15 || r.queue.OutputTokens != 28 {
+		t.Fatalf("usage should accumulate on the queue: in=%v out=%v", r.queue.InputTokens, r.queue.OutputTokens)
 	}
 	data, err := os.ReadFile(filepath.Join(r.workdir, "journal.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"cost_usd":0.5`) || !strings.Contains(string(data), `"input_tokens":10`) {
+	if strings.Contains(string(data), `"cost_usd"`) || !strings.Contains(string(data), `"input_tokens":10`) {
 		t.Fatalf("journal entry should carry usage: %s", data)
 	}
 }
 
-func TestRenderPanelCostLedger(t *testing.T) {
-	// 面板要露出成本账本行：有用量才出现，零值不占行
+func TestRenderPanelTokens(t *testing.T) {
+	// 面板要露出Token 用量行：有用量才出现，零值不占行
 	r := testRunner(t)
-	r.queue.CostUSD = 1.25
 	r.queue.InputTokens = 100
 	r.queue.OutputTokens = 200
 	panel := r.renderPanel()
-	if !strings.Contains(panel, "成本账本") || !strings.Contains(panel, "1.2500") {
+	if !strings.Contains(panel, "Token 用量") || !strings.Contains(panel, "输入 100 tok，输出 200 tok") {
 		t.Fatalf("panel should show the ledger: %s", panel)
 	}
 	r2 := testRunner(t)
-	if strings.Contains(r2.renderPanel(), "成本账本") {
+	if strings.Contains(r2.renderPanel(), "Token 用量") {
 		t.Fatalf("zero usage must not render a ledger line: %s", r2.renderPanel())
 	}
 }

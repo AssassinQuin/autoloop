@@ -194,8 +194,8 @@ func TestE2EReloadFailStops(t *testing.T) {
 	}
 }
 
-func TestE2ECostLedger(t *testing.T) {
-	// 成本账本端到端：result 事件的用量（含缓存读写 token）进 queue.json 与 journal，status 面板露出。
+func TestE2ETokenLedger(t *testing.T) {
+	// Token 用量端到端：result 事件的用量（含缓存读写 token）进 queue.json 与 journal，status 面板露出。
 	// min_window 缺省 5：ag 跑完（计一次）后补格会话再跑一次假模型（同价），
 	// 总量翻倍是确定性的：0.0125×2 / 11×2 / 22×2 / 33×2 / 44×2
 	dir := t.TempDir()
@@ -234,8 +234,8 @@ exit 0
 		t.Fatalf("exit %d", code)
 	}
 	q := readQueue(t, workdir)
-	if q.CostUSD != 0.025 || q.InputTokens != 22 || q.OutputTokens != 44 {
-		t.Fatalf("queue totals should carry usage (ag + refill session): cost=%v in=%v out=%v", q.CostUSD, q.InputTokens, q.OutputTokens)
+	if q.InputTokens != 22 || q.OutputTokens != 44 {
+		t.Fatalf("queue totals should carry usage (ag + refill session): in=%v out=%v", q.InputTokens, q.OutputTokens)
 	}
 	if q.CacheReadInputTokens != 66 || q.CacheCreationInputTokens != 88 {
 		t.Fatalf("queue totals should carry cache usage (33×2/44×2): read=%v creation=%v", q.CacheReadInputTokens, q.CacheCreationInputTokens)
@@ -244,62 +244,26 @@ exit 0
 	if err != nil || !strings.Contains(string(jr), `"cache_read_input_tokens":33`) || !strings.Contains(string(jr), `"cache_creation_input_tokens":44`) {
 		t.Fatalf("journal should record per-session cache usage (err=%v): %s", err, jr)
 	}
-	if _, out := cliRun(t, bin, "-c", cfgPath, "status"); !strings.Contains(out, "成本账本") || !strings.Contains(out, "0.0250") || !strings.Contains(out, "缓存读 66 / 缓存写 88") {
+	if _, out := cliRun(t, bin, "-c", cfgPath, "status"); !strings.Contains(out, "Token 用量") || strings.Contains(out, "$") || !strings.Contains(out, "缓存读 66 / 缓存写 88") {
 		t.Fatalf("status panel should show the ledger with cache tokens: %s", out)
 	}
 }
 
-func TestE2ECostCapStops(t *testing.T) {
-	// 费用闸端到端：累计成本 ≥ max_cost_usd 即停机——本格结论照常落盘，
-	// 后续格不动，NEEDS-ATTENTION 记 cost-cap。
-	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
-	if err := os.MkdirAll(workdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+// 旧配置与旧队列｜已有美元上限和历史金额｜继续执行，保存时只保留 token 和任务状态。
+func TestE2ELegacyBudget(t *testing.T) {
 	bin := buildDriver(t)
-	fake := filepath.Join(dir, "fake-claude")
-	body := `#!/bin/sh
-cat >/dev/null
-echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.0125,"usage":{"input_tokens":11,"output_tokens":22},"result":"ok"}'
-exit 0
-`
-	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+	path, wd, _ := e2eEnv(t, `, "max_cost_usd":1`)
+	queuePath := filepath.Join(wd, "queue.json")
+	if err := os.WriteFile(queuePath, []byte(`{"cost_usd":2,"input_tokens":30,"cells":[{"id":"first","kind":"agent","status":"pending","verify":"true"},{"id":"second","kind":"agent","status":"pending","verify":"true"}]}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("规则。"), 0o644); err != nil {
-		t.Fatal(err)
+	if code, out := cliRun(t, bin, "-c", path, "run"); code != 0 || !strings.Contains(out, "max_cost_usd") {
+		t.Fatalf("%d %s", code, out)
 	}
-	binding := filepath.Join(dir, "binding.md")
-	if err := os.WriteFile(binding, []byte("绑定。"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","max_cost_usd":0.01,"agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`,
-		workdir, binding, fake)
-	cfgPath := filepath.Join(dir, "autoloop.json")
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	writeQueue(t, workdir, []*Cell{
-		{ID: "ag1", Kind: "agent", Title: "触顶格", Brief: "b", Verify: "true", Status: "pending"},
-		{ID: "ag2", Kind: "agent", Title: "不该跑", Brief: "b", Verify: "true", Status: "pending"},
-	})
-	code := runDriver(t, bin, cfgPath)
-	if code != 0 {
-		t.Fatalf("exit %d", code)
-	}
-	na, err := os.ReadFile(filepath.Join(workdir, "NEEDS-ATTENTION.md"))
-	if err != nil || !strings.Contains(string(na), "cost-cap") {
-		t.Fatalf("NEEDS-ATTENTION must record cost-cap: %v", err)
-	}
-	q := readQueue(t, workdir)
-	if q.CostUSD != 0.0125 {
-		t.Fatalf("only the first cell should bill: %v", q.CostUSD)
-	}
-	for _, c := range q.Cells {
-		if c.ID == "ag2" && c.Status != "pending" {
-			t.Fatalf("ag2 must stay pending, got %s", c.Status)
-		}
+	q := readQueue(t, wd)
+	data, err := os.ReadFile(queuePath)
+	if err != nil || bytes.Contains(data, []byte("cost_usd")) || q.InputTokens != 30 || journalCounts(t, wd)["pass"] != 2 {
+		t.Fatalf("%s %v", data, err)
 	}
 }
 

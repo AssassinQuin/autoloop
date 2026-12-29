@@ -112,18 +112,18 @@ func TestRetroTriggerAndGates(t *testing.T) {
 	}
 }
 
-func TestRetroJournalKindAndCost(t *testing.T) {
+func TestRetroJournalKindAndTokens(t *testing.T) {
 	r := testRunner(t)
 	cell := &Cell{ID: "retro-1", Kind: "retro", Status: "running"}
-	stop := r.applyOutcome(cell, outcome{kind: "pass", tail: "改动摘要", usage: SessionUsage{CostUSD: 0.1, InputTokens: 5, OutputTokens: 6}})
+	stop := r.applyOutcome(cell, outcome{kind: "pass", tail: "改动摘要", usage: SessionUsage{InputTokens: 5, OutputTokens: 6}})
 	if stop != "" || cell.Status != "done" {
 		t.Fatalf("retro normal end should pass: stop=%q status=%s", stop, cell.Status)
 	}
 	if r.completions != 0 || r.retroArmed {
 		t.Fatalf("retro must not feed its own trigger: completions=%d armed=%v", r.completions, r.retroArmed)
 	}
-	if r.queue.CostUSD != 0.1 {
-		t.Fatalf("retro usage must enter the ledger: %v", r.queue.CostUSD)
+	if r.queue.InputTokens != 5 {
+		t.Fatalf("retro usage must enter the ledger: %v", r.queue.InputTokens)
 	}
 	kinds := readJournalKinds(t, r)
 	if len(kinds) != 1 || kinds[0] != "retro" {
@@ -181,8 +181,8 @@ func TestNotifyEventDelivery(t *testing.T) {
 	r := testRunner(t)
 	r.cfg.Root = dir
 	r.cfg.Notify = "cat >> " + sink
-	r.queue.CostUSD = 1.5
-	r.sendNotify(NotifyEvent{Event: "cell-done", CellID: "c1", Title: "标题", Attempt: 2, CostUSD: 0.25, Tail: "ok"})
+	r.queue.InputTokens = 15
+	r.sendNotify(NotifyEvent{Event: "cell-done", CellID: "c1", Title: "标题", Attempt: 2, InputTokens: 25, Tail: "ok"})
 	data, err := os.ReadFile(sink)
 	if err != nil {
 		t.Fatalf("notify command never received the event: %v", err)
@@ -191,7 +191,7 @@ func TestNotifyEventDelivery(t *testing.T) {
 	if err := json.Unmarshal(data, &ev); err != nil {
 		t.Fatalf("event must be one JSON object on stdin: %v (%s)", err, data)
 	}
-	if ev.Event != "cell-done" || ev.CellID != "c1" || ev.Panel == "" || ev.CostUSD != 0.25 {
+	if ev.Event != "cell-done" || ev.CellID != "c1" || ev.Panel == "" || ev.InputTokens != 25 {
 		t.Fatalf("event payload incomplete: %+v", ev)
 	}
 }

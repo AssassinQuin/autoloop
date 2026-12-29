@@ -19,12 +19,15 @@ func PromptPrefix(rules, binding string) string {
 // lessons 非空时插在 binding 之后、本格任务之前（踩坑回灌段）；空则整段缺席。
 // lastFail 非空时进末段（上次失败的验证尾部与日志尾），空则整段缺席。
 func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFail string, selfExe string, giveupPath string, runtimeNote string) string {
-	// 复盘/拆解格两处不同：无验证命令（会话正常结束即过）；无放弃通道
+	// 复盘/拆解格不跑验证命令，没有放弃通道。目标规划还须通过结构校验。
 	//（「现状不改/不值得拆」是合法结论，GIVEUP 文件对它们不生效）
 	verifyLine := "- 验证命令：" + cell.Verify
 	giveupLine := fmt.Sprintf("\n- 放弃通道：这一格确实做不了时，把原因写进 %s 然后退出——循环会停下等人，不要硬耗。", giveupPath)
 	if cell.Kind == "retro" || cell.Kind == "plan" {
 		verifyLine = "- 验证命令：无（会话正常结束即过）"
+		if cell.Kind == "plan" && strings.HasPrefix(cell.ID, "goal-plan-") && cell.PlanFor == "" {
+			verifyLine = "- 验收条件：只提交规划结果，整批通过驱动器的 JSON 校验才会入队。"
+		}
 		giveupLine = ""
 	}
 	task := fmt.Sprintf(`## 本格任务
@@ -72,4 +75,16 @@ func loadLessons(path string) string {
 		s = "（前段已截断）\n" + string(r[len(r)-maxLessonsRunes:])
 	}
 	return s
+}
+
+// 仅约束可裁剪的历史证据，规则、绑定、任务与验收命令始终保留全文。
+func contextTail(text string, limit int) string {
+	if limit <= 0 {
+		return text
+	}
+	r := []rune(text)
+	if len(r) <= limit {
+		return text
+	}
+	return "…" + string(r[len(r)-limit+1:])
 }

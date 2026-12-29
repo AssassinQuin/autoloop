@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,6 +27,24 @@ var agentTemplateDir = func(selfExe string) string {
 }
 
 func cmdInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	objective := fs.String("goal", "", "目标模式的固定目标")
+	verify := fs.String("verify", "", "最终验收命令（0 达标，1 未达标）")
+	direction := fs.String("direction", "", "SCORE 指标优化方向 min|max")
+	provider := fs.String("provider", "claude", "claude or codex")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || (*provider != "claude" && *provider != "codex") {
+		return fmt.Errorf("usage: init [--provider claude|codex] [--goal objective --verify command [--direction min|max]]")
+	}
+	var goal *GoalConfig
+	if *objective != "" || *verify != "" || *direction != "" {
+		goal = &GoalConfig{Objective: *objective, Verify: *verify, Direction: *direction}
+		if err := goal.validate(); err != nil {
+			return err
+		}
+	}
 	cfgAbs, err := filepath.Abs(cfgPath)
 	if err != nil {
 		return err
@@ -37,19 +56,23 @@ func cmdInit(args []string) error {
 
 	// —— 探测本机能力 ——
 	selfExe, _ := os.Executable()
+	var mcpNames, plugins []string
 	claudeForm := "unresolved"
-	if _, form, err := ResolveClaude(); err == nil {
-		claudeForm = form
+	if *provider == "claude" {
+		if _, form, err := ResolveClaude(); err == nil {
+			claudeForm = form
+		}
+		mcpNames = availableMCPServers()
+		plugins = installedPlugins()
 	}
 	shell := "/bin/bash"
 	if runtime.GOOS == "windows" {
 		shell = "cmd"
 	}
-	mcpNames := availableMCPServers()
-	plugins := installedPlugins()
 
 	// —— 生成配置骨架（键序稳定：用结构体不用 map）——
 	cfg := struct {
+		Goal      *GoalConfig   `json:"goal,omitempty"`
 		Workdir   string        `json:"workdir"`
 		Binding   string        `json:"binding"`
 		Shell     string        `json:"shell"`
@@ -59,13 +82,23 @@ func cmdInit(args []string) error {
 		Agents    struct{}      `json:"agents"`
 	}{}
 	cfg.Workdir = filepath.ToSlash(filepath.Join("private", "autoloop"))
-	cfg.Binding = filepath.ToSlash(filepath.Join("private", "autoloop", "binding.md"))
+	cfg.Goal = goal
+	if goal != nil {
+		cfg.Workdir = filepath.ToSlash(filepath.Join("private", "autoloop", filepath.Base(cfgAbs)+".goal"))
+		if _, err := os.Stat(filepath.Join(root, cfg.Workdir)); !os.IsNotExist(err) {
+			return fmt.Errorf("goal workdir already exists or inaccessible: %s", cfg.Workdir)
+		}
+	}
+	cfg.Binding = filepath.ToSlash(filepath.Join(cfg.Workdir, "binding.md"))
 	cfg.Shell = shell
 	cfg.MinWindow = 5
 	cfg.Preflight = []string{}
 	cfg.Agent = agentScaffold{
 		Cmd: "claude -p", PermissionMode: "auto", MaxTurns: 200, QuietMinutes: 10,
-		DisallowedTools: []string{"AskUserQuestion"}, MCPAllow: mcpNames,
+		DisallowedTools: []string{"AskUserQuestion"}, MCPAllow: mcpNames, BundledSkills: new(bool),
+	}
+	if *provider == "codex" {
+		cfg.Agent = agentScaffold{Provider: "codex", Cmd: "codex exec", Sandbox: "workspace-write", MaxWallMinutes: 40, QuietMinutes: 10}
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -76,7 +109,7 @@ func cmdInit(args []string) error {
 	}
 
 	// —— 知识文件骨架 ——
-	workdir := filepath.Join(root, "private", "autoloop")
+	workdir := filepath.Join(root, cfg.Workdir)
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		return err
 	}
@@ -89,28 +122,35 @@ func cmdInit(args []string) error {
 		return err
 	}
 
-	// —— 项目级子 agent：扫描技术栈，生成最小会话内帮手 ——
-	stacks := scanStacks(root)
-	agentDir := filepath.Join(root, ".claude", "agents")
-	generated, skipped, err := writeProjectAgents(selfExe, agentDir, stacks)
-	if err != nil {
-		return err
-	}
-
 	// —— 报告 ——
 	var b strings.Builder
 	fmt.Fprintf(&b, "init: 骨架就绪\n  配置：%s\n  绑定：%s\n  代码角色纪律册：%s（单元测试是第一交付物）\n", cfgAbs, bindingPath, coderRules)
-	fmt.Fprintf(&b, "  claude：%s 形态；shell：%s\n", claudeForm, shell)
-	fmt.Fprintf(&b, "  可用 MCP（已写进 agent.mcp_allow，机器有什么挂什么）：%s\n", strings.Join(mcpNames, ", "))
-	fmt.Fprintf(&b, "  已装插件（可作子 agent 能力源）：%s\n", strings.Join(plugins, ", "))
-	if len(stacks) > 0 {
-		fmt.Fprintf(&b, "  项目栈（%s）：%s\n", strings.Join(stacks, "/"), strings.Join(stacks, "/"))
+	if *provider == "claude" {
+		stacks := scanStacks(root)
+		agentDir := filepath.Join(root, ".claude", "agents")
+		generated, skipped, err := writeProjectAgents(selfExe, agentDir, stacks)
+		if err != nil {
+			return err
+		}
+
+		fmt.Fprintf(&b, "  claude：%s 形态；shell：%s\n", claudeForm, shell)
+		fmt.Fprintf(&b, "  可用 MCP（已写进 agent.mcp_allow，机器有什么挂什么）：%s\n", strings.Join(mcpNames, ", "))
+		fmt.Fprintf(&b, "  已装插件（可作子 agent 能力源）：%s\n", strings.Join(plugins, ", "))
+		if len(stacks) > 0 {
+			fmt.Fprintf(&b, "  项目栈（%s）：%s\n", strings.Join(stacks, "/"), strings.Join(stacks, "/"))
+		}
+		fmt.Fprintf(&b, "  项目子 agent（.claude/agents 即注册表，格子会话经 Agent 工具派发；增删改文件即注册，能力归项目装配）：%s\n", agentGenSummary(generated, skipped))
+	} else {
+		fmt.Fprintf(&b, "  codex exec：workspace-write；shell：%s\n", shell)
 	}
-	fmt.Fprintf(&b, "  项目子 agent（.claude/agents 即注册表，格子会话经 Agent 工具派发；增删改文件即注册，能力归项目装配）：%s\n", agentGenSummary(generated, skipped))
 	b.WriteString("下一步（都由项目自己定，init 不预设）：\n")
-	b.WriteString("  1. 填绑定文件的排产路线（全绿定义 + 任务来源 + 后台启动方式）\n")
+	if goal != nil {
+		fmt.Fprintf(&b, "  1. 目标模式：%s。核对验收脚本和项目约束，首次 run 自动测基线和规划，无需手工入队。\n", goal.Objective)
+	} else {
+		b.WriteString("  1. 填绑定文件的排产路线（全绿定义 + 任务来源 + 后台启动方式）\n")
+	}
 	b.WriteString("  2. agent.model 选执行模型；agents 注册表按需配规划/执行分层（内置 worker/planner 角色各给 model 即分层）与角色纪律册\n")
-	b.WriteString("  3. autoloop -c autoloop.json validate  →  按绑定发车\n")
+	fmt.Fprintf(&b, "  3. autoloop -c %s validate  →  autoloop -c %s run\n", quoteIfNeeded(cfgAbs), quoteIfNeeded(cfgAbs))
 	fmt.Print(b.String())
 	return nil
 }
@@ -246,13 +286,16 @@ func agentGenSummary(generated, skipped []string) string {
 }
 
 type agentScaffold struct {
+	Provider        string   `json:"provider,omitempty"`
+	Sandbox         string   `json:"sandbox,omitempty"`
+	MaxWallMinutes  int      `json:"max_wall_minutes,omitempty"`
 	Cmd             string   `json:"cmd"`
-	PermissionMode  string   `json:"permission_mode"`
-	MaxTurns        int      `json:"max_turns"`
+	PermissionMode  string   `json:"permission_mode,omitempty"`
+	MaxTurns        int      `json:"max_turns,omitempty"`
 	QuietMinutes    int      `json:"quiet_minutes"`
-	DisallowedTools []string `json:"disallowed_tools"`
-	MCPAllow        []string `json:"mcp_allow"`
-	BundledSkills   bool     `json:"bundled_skills"`
+	DisallowedTools []string `json:"disallowed_tools,omitempty"`
+	MCPAllow        []string `json:"mcp_allow,omitempty"`
+	BundledSkills   *bool    `json:"bundled_skills,omitempty"`
 }
 
 // availableMCPServers 本机可用的 server 名单：user 级 + 全部插件缓存聚合，名字排序。

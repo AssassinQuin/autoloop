@@ -1,5 +1,5 @@
 // 子命令的落地。validate 是目标机验收入口：
-// 一条命令查完配置、claude、shell、workdir，任何一项坏都逐条列出。
+// 一条命令查完配置、各角色命令、shell、workdir，任何一项坏都逐条列出。
 package main
 
 import (
@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -47,6 +46,17 @@ func cmdValidate(args []string) error {
 	}
 	var errs []string
 	fmt.Printf("config: ok (workdir=%s)\n", cfg.Workdir)
+	if cfg.Goal != nil {
+		path := filepath.Join(cfg.Workdir, "queue.json")
+		if _, statErr := os.Stat(path); statErr == nil {
+			if q, err := LoadQueue(path); err != nil {
+				errs = append(errs, err.Error())
+			} else if err := (&runner{cfg: cfg, queue: q}).bindGoal(); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		fmt.Printf("goal: %s (max_rounds=%d, max_stalled=%d)\n", cfg.Goal.Objective, cfg.Goal.MaxRounds, cfg.Goal.MaxStalled)
+	}
 	// 高风险权限模式出提醒（不算失败）：白名单里保留 bypassPermissions 是给隔离容器的
 	if w := permissionModeWarning(cfg.Agent.PermissionMode); w != "" {
 		fmt.Println(w)
@@ -65,19 +75,44 @@ func cmdValidate(args []string) error {
 		}
 	}
 
-	// claude：形态信息 + 真跑探测。探测走 cfg.agent.cmd 本身——
-	// 与 run 同一条命令路，validate 过就是 run 能起；另探的 claude 只作形态参考
-	if _, form, err := ResolveClaude(); err != nil {
-		errs = append(errs, "claude resolution: "+err.Error())
-	} else {
-		fmt.Printf("claude resolution: %s form\n", form)
+	// 逐角色探测实际命令，纯 Codex 环境不依赖 Claude。
+	agents := []AgentCfg{cfg.Agent}
+	for _, role := range roleNames(cfg) {
+		a := effectiveAgent(cfg, &Cell{Agent: role})
+		agents = append(agents, a)
+		fmt.Printf("role %s: %s%s\n", role, a.Provider, modelPolicy(a))
+		if a.RulesFile != "" {
+			if _, err := os.ReadFile(a.RulesFile); err != nil {
+				errs = append(errs, fmt.Sprintf("role %s rules_file: %v", role, err))
+			}
+		}
+		if ov := cfg.Agents[role]; ov != nil && a.MCPAllow != nil {
+			if err := checkMCP(cfg, a); err != nil {
+				errs = append(errs, fmt.Sprintf("role %s: %v", role, err))
+			}
+		}
+		if w := permissionModeWarning(a.PermissionMode); w != "" {
+			fmt.Println(w)
+		}
 	}
-	{
+	seen := map[string]bool{}
+	for _, a := range agents {
+		if seen[a.Cmd] {
+			continue
+		}
+		seen[a.Cmd] = true
+		if a.Cmd == "claude -p" || a.Cmd == "claude" {
+			if _, form, err := ResolveClaude(); err != nil {
+				errs = append(errs, "claude resolution: "+err.Error())
+			} else {
+				fmt.Printf("claude resolution: %s form\n", form)
+			}
+		}
 		probeEnv := envSlice(cfg.Env)
 		if runtime.GOOS == "windows" {
 			probeEnv = append(probeEnv, "MSYS_NO_PATHCONV=1")
 		}
-		probe := cfg.Agent.Cmd + " --version"
+		probe := a.Cmd + " --version"
 		out, code, _, serr := RunViaShell(shellSafe(cfg), probe, cfg.Root, probeEnv, 60*time.Second)
 		if serr != nil || code != 0 {
 			errs = append(errs, fmt.Sprintf("agent cmd probe failed (%s): exit=%v err=%v", probe, code, serr))
@@ -85,7 +120,6 @@ func cmdValidate(args []string) error {
 			fmt.Printf("agent cmd: ok (%s) %s\n", probe, firstNonEmptyLine(string(out)))
 		}
 	}
-
 	// workdir：可创建、可写
 	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
 		errs = append(errs, fmt.Sprintf("workdir %s not creatable: %v", cfg.Workdir, err))
@@ -130,8 +164,8 @@ func cmdValidate(args []string) error {
 	}
 
 	// mcp_allow 名单：解析不到的名字在这里就报（列出缺名），不等到格子运行时才炸
-	if len(cfg.Agent.MCPAllow) > 0 {
-		if _, _, err := resolveMCPAllow(cfg.Agent.MCPAllow); err != nil {
+	if cfg.Agent.MCPAllow != nil {
+		if err := checkMCP(cfg, cfg.Agent); err != nil {
 			errs = append(errs, err.Error())
 		} else {
 			fmt.Printf("mcp_allow: ok (%d servers)\n", len(cfg.Agent.MCPAllow))
@@ -198,6 +232,9 @@ func cmdQueue(args []string) error {
 	} else {
 		q = &Queue{}
 	}
+	if args[0] != "list" && (cfg.Goal != nil || q.Goal != nil) {
+		return fmt.Errorf("goal queue is managed by the driver")
+	}
 	switch args[0] {
 	case "list":
 		fmt.Print(renderQueueText(q))
@@ -207,6 +244,11 @@ func cmdQueue(args []string) error {
 	case "rm":
 		if len(args) < 2 {
 			return fmt.Errorf("queue rm: need an id")
+		}
+		for _, dep := range q.Cells {
+			if dep.Handoff == args[1] && args[1] != "" {
+				return fmt.Errorf("queue rm: %s is required by %s", args[1], dep.ID)
+			}
 		}
 		for i, c := range q.Cells {
 			if c.ID == args[1] {
@@ -235,6 +277,7 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 	stopIf := fs.String("stop-if", "", "做完后的停机检查命令")
 	model := fs.String("model", "", "本格模型覆盖（缺省 角色model > agent.model，都空不传）")
 	decompose := fs.Bool("decompose", false, "大任务标记：轮到执行前先派拆解会话（仅 run/agent）")
+	handoff := fs.String("handoff", "", "交接来源格 ID（已排队且带验证命令）")
 	agentRole := fs.String("agent", "", "角色名（agents 注册表或内置 worker/planner）；空=按 kind 缺省")
 	if err := fs.Parse(argv); err != nil {
 		return err
@@ -243,10 +286,17 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 		return fmt.Errorf("queue add: need exactly one <id>")
 	}
 	id := fs.Arg(0)
+	sourceOK := false
 	for _, c := range q.Cells {
+		if c.ID == *handoff && c.canHandOff() {
+			sourceOK = true
+		}
 		if c.ID == id {
 			return fmt.Errorf("queue add: %s already exists", id)
 		}
+	}
+	if *handoff != "" && (*kind != "agent" || !sourceOK) {
+		return fmt.Errorf("queue add: --handoff requires an agent recipient and an earlier run or agent task with verify and no pending decomposition")
 	}
 	switch *kind {
 	case "run":
@@ -271,7 +321,7 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 	}
 	q.Cells = append(q.Cells, &Cell{ID: id, Kind: *kind, Title: *title, Cmd: *cmd,
 		Brief: *brief, Verify: *verify, TimeoutSec: *timeout, StopIf: *stopIf, Model: *model,
-		Agent: *agentRole, Decompose: *decompose, Status: "pending"})
+		Agent: *agentRole, Handoff: *handoff, Decompose: *decompose, Status: "pending"})
 	if err := q.Save(queuePath); err != nil {
 		return err
 	}
@@ -280,6 +330,14 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 }
 
 func cmdStatus(args []string) error {
+	fs := newFlagSet("status")
+	models := fs.Bool("models", false, "按后端、角色和请求模型统计 Token 与验收失败次数")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("usage: status [--models]")
+	}
 	cfg, err := LoadConfig(cfgPath)
 	if err != nil {
 		return err
@@ -294,7 +352,7 @@ func cmdStatus(args []string) error {
 		q = &Queue{}
 	}
 	r := &runner{cfg: cfg, queue: q, workdir: cfg.Workdir}
-	if len(q.Cells) == 0 {
+	if len(q.Cells) == 0 && q.Goal == nil {
 		fmt.Println("面板空（尚无任何格）")
 	} else {
 		fmt.Print(r.renderPanel())
@@ -320,23 +378,22 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Println("通知：关")
 	}
-	if len(cfg.Agents) > 0 {
-		roles := make([]string, 0, len(cfg.Agents))
-		for role := range cfg.Agents {
-			roles = append(roles, role)
+	fmt.Println("角色路由：" + roleRoutes(cfg))
+	for _, role := range roleNames(cfg) {
+		a := effectiveAgent(cfg, &Cell{Agent: role})
+		if a.RetryModel != "" || len(a.SubagentModels) > 0 || a.ContextChars > 0 {
+			fmt.Printf("  %s%s\n", role, modelPolicy(a))
 		}
-		sort.Strings(roles)
-		fmt.Printf("自定义角色（agents 注册表，另有内置 worker/planner）：%s\n", strings.Join(roles, ", "))
 	}
 	if cfg.RetroEvery > 0 {
 		fmt.Printf("复盘：每 %d 格一次（上限 %d，已插 %d）\n", cfg.RetroEvery, cfg.MaxRetros, q.Retros)
 	} else {
 		fmt.Println("复盘：关")
 	}
-	if cfg.MaxCostUSD > 0 {
-		fmt.Printf("费用闸：累计 $%.2f 触顶停机（已花 $%.2f）\n", cfg.MaxCostUSD, q.CostUSD)
-	} else {
-		fmt.Println("费用闸：关")
+	if *models {
+		if err := reportModels(cfg.Workdir, os.Stdout); err != nil {
+			return err
+		}
 	}
 	if _, err := os.Stat(filepath.Join(cfg.Workdir, "NEEDS-ATTENTION.md")); err == nil {
 		fmt.Println("⚠ 存在 NEEDS-ATTENTION.md——先读它")
