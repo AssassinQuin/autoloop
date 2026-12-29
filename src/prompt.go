@@ -1,5 +1,5 @@
-// 短会话提示词的三段拼装：规则全文 + 项目绑定 + 本格任务。
-// 前两段所有格逐字共用——缓存命中与逐字稳定都靠这一点。
+// 短会话提示词的三段拼装：当前角色规则 + 项目绑定 + 本格任务。
+// 同一角色共用前两段——缓存命中与逐字稳定都靠这一点。
 // lessons（踩坑本）插在 binding 之后、任务段之前：这段逐格可变，故意牺牲它的
 // prompt cache 换新鲜度，rules+binding 前缀仍然稳定。
 package main
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// PromptPrefix 是提示词的前两段：规则全文 + 绑定全文，逐字稳定。
+// PromptPrefix 同角色规则和绑定逐字稳定。
 func PromptPrefix(rules, binding string) string {
 	return rules + "\n\n" + binding
 }
@@ -30,6 +30,10 @@ func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFa
 		}
 		giveupLine = ""
 	}
+	if cell.ReviewOf != "" {
+		verifyLine = "- 批准后由驱动器执行回归：" + cell.Verify
+		giveupLine = ""
+	}
 	task := fmt.Sprintf(`## 本格任务
 
 - 编号：%s
@@ -41,7 +45,7 @@ func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFa
 	if cell.StopIf != "" {
 		task += "\n- 停机检查（做完后驱动器自己跑）：" + cell.StopIf
 	}
-	if attempt > 1 {
+	if attempt > 1 && cell.ReviewOf == "" && cell.Kind != "plan" {
 		task += "\n- 重试提醒：上一轮可能留下半截产物。动手前先核对现状（哪些已存在、哪些已完成），在现状上接着做，别重复已有效的部分。"
 	}
 	if lastFail != "" {
@@ -87,4 +91,31 @@ func contextTail(text string, limit int) string {
 		return text
 	}
 	return "…" + string(r[len(r)-limit+1:])
+}
+
+// 只有显式分段的规则才裁剪，普通项目文件逐字保留。
+func roleGuidance(rules string, c *Cell) string {
+	const marker = "<!-- role:"
+	if !strings.Contains(rules, marker) {
+		return rules
+	}
+	role := c.Kind
+	if c.ReviewOf != "" {
+		role = "review"
+	} else if role == "agent" {
+		role = "worker"
+	}
+	parts := strings.Split(rules, marker)
+	var b strings.Builder
+	b.WriteString(parts[0])
+	for _, section := range parts[1:] {
+		name, body, ok := strings.Cut(section, "-->")
+		if !ok {
+			return rules
+		}
+		if strings.TrimSpace(name) == role {
+			b.WriteString(body)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }

@@ -47,6 +47,7 @@ type AdmitCfg struct {
 
 // Config 是 autoloop.json 的解析结果。
 type Config struct {
+	DefaultVerify string
 	Goal          *GoalConfig
 	Workdir       string
 	Binding       string
@@ -77,13 +78,14 @@ var permissionModes = map[string]bool{
 
 // 缺省值（台账 Task2 裁决）：键缺席时取此值，出现时按边界校验。
 const (
-	defaultMinWindow   = 5
+	defaultMinWindow   = 0
 	defaultMaxAttempts = 1000
 	defaultMaxRetries  = 3
 	defaultMaxTurns    = 200
 )
 
 type rawConfig struct {
+	DefaultVerify    string               `json:"default_verify"`
 	Goal             *GoalConfig          `json:"goal"`
 	Workdir          *string              `json:"workdir"`
 	Binding          *string              `json:"binding"`
@@ -163,7 +165,7 @@ func LoadConfig(path string) (Config, error) {
 		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
 		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
-		"agents": true, "goal": true,
+		"default_verify": true, "agents": true, "goal": true,
 	}
 	if _, legacy := keys["max_cost_usd"]; legacy {
 		legacyBudgetWarning.Do(func() {
@@ -253,7 +255,11 @@ func LoadConfig(path string) (Config, error) {
 	} else {
 		cfg.Shell = *raw.Shell
 	}
+	cfg.DefaultVerify = raw.DefaultVerify
 	cfg.Goal = raw.Goal
+	if cfg.Goal != nil && cfg.DefaultVerify != "" {
+		errs = append(errs, "default_verify conflicts with goal.verify")
+	}
 	if cfg.Goal != nil {
 		if err := cfg.Goal.validate(); err != nil {
 			errs = append(errs, err.Error())
@@ -263,8 +269,8 @@ func LoadConfig(path string) (Config, error) {
 	cfg.Preflight = raw.Preflight
 
 	if raw.MinWindow != nil {
-		if *raw.MinWindow < 2 {
-			errs = append(errs, fmt.Sprintf("min_window: must be >= 2, got %d", *raw.MinWindow))
+		if *raw.MinWindow != 0 && *raw.MinWindow < 2 {
+			errs = append(errs, fmt.Sprintf("min_window: must be 0 or >= 2, got %d", *raw.MinWindow))
 		} else {
 			cfg.MinWindow = *raw.MinWindow
 		}

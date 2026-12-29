@@ -30,15 +30,15 @@ func validateTransport(a AgentCfg) error {
 	return nil
 }
 
-func (c *codexStream) command(a AgentCfg, workdir string) (string, error) {
+func (c *codexStream) arguments(a AgentCfg, workdir string) ([]string, error) {
 	if a.Model != "" && !validModelID(a.Model) {
-		return "", fmt.Errorf("invalid codex model name")
+		return nil, fmt.Errorf("invalid codex model name")
 	}
-	cmd := a.Cmd + " --json --sandbox " + a.Sandbox
+	cmd := []string{"--json", "--sandbox", a.Sandbox}
 	if len(a.SubagentModels) > 0 {
 		dir, err := filepath.Abs(workdir)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		var roles []string
 		for role := range a.SubagentModels {
@@ -54,20 +54,20 @@ func (c *codexStream) command(a AgentCfg, workdir string) (string, error) {
 			}
 			path, err := writeTempData(dir, "codex-role-*.toml", []byte(data))
 			if err != nil {
-				return "", fmt.Errorf("write codex role: %w", err)
+				return nil, fmt.Errorf("write codex role: %w", err)
 			}
 			c.temp = append(c.temp, path)
-			cmd += " -c " + quoteIfNeeded(fmt.Sprintf("agents.%s.config_file=%q", name, filepath.ToSlash(path)))
+			cmd = append(cmd, "-c", fmt.Sprintf("agents.%s.config_file=%q", name, filepath.ToSlash(path)))
 		}
 	}
 	if err := validateTransport(a); err != nil {
-		return "", err
+		return nil, err
 	}
 	cmd = withModelAndArgs(cmd, a)
 	if a.Transport != "" && a.Transport != "auto" {
-		cmd += fmt.Sprintf(" -c model_provider=%s -c model_providers.%s.supports_websockets=%t", a.TransportProvider, a.TransportProvider, a.Transport == "websocket")
+		cmd = append(cmd, "-c", "model_provider="+a.TransportProvider, "-c", fmt.Sprintf("model_providers.%s.supports_websockets=%t", a.TransportProvider, a.Transport == "websocket"))
 	}
-	return cmd + " -", nil
+	return append(cmd, "-"), nil
 }
 
 func (c *codexStream) finish(code int) (string, SessionUsage, error) {

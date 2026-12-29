@@ -22,7 +22,8 @@ func TestClaudeHelperMCP(t *testing.T) {
 	c := newSession("claude")
 	defer c.close()
 	dir := t.TempDir()
-	cmd, err := c.command(a, dir)
+	args, err := c.arguments(a, dir)
+	cmd := strings.Join(args, " ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,8 @@ func TestEmptyMCPAndReload(t *testing.T) {
 	}
 	c := newSession("claude")
 	defer c.close()
-	cmd, err := c.command(a, root)
+	args, err := c.arguments(a, root)
+	cmd := strings.Join(args, " ")
 	if err != nil || !strings.Contains(cmd, "--strict-mcp-config") {
 		t.Fatal(cmd, err)
 	}

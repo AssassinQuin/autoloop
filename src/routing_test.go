@@ -46,7 +46,8 @@ func TestNativeSubagentModels(t *testing.T) {
 		}
 		a := AgentCfg{Cmd: "fake", Provider: provider, Model: "main-model", SubagentModels: map[string]string{"lookup": "light", "reviewer": "strong"}, BundledSkills: true, Sandbox: "workspace-write"}
 		session := newSession(provider)
-		cmd, err := session.command(a, dir)
+		args, err := session.arguments(a, dir)
+		cmd := strings.Join(args, " ")
 		if err != nil || !strings.Contains(cmd, "--model main-model") {
 			t.Fatalf("%s %v", cmd, err)
 		}

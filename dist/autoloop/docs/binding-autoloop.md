@@ -20,7 +20,7 @@
 
 ## 3. 路径与口径
 
-- 驱动器二进制：`dist/autoloop/bin/autoloop`（本机 darwin/arm64 产物，`scripts/build.sh` 产出）
+- 驱动器二进制：`dist/autoloop/bin/autoloop`（本机 darwin/arm64 产物，`go run ./scripts/build` 产出）
 - 状态与日志：`workdir/`（queue.json、journal.jsonl、logs/、RUN.lock、driver.log）——已在 .gitignore
 - 各格证据文件：`workdir/acc-0-login.out`、`workdir/acc-1-macos-tests.out`、`workdir/acc-2-no-python.out`
 - 入库产物：`docs/acceptance-windows-runbook.md`、`docs/acceptance-macos-2026-12-28.md`

@@ -1,0 +1,11 @@
+{
+  "version": "0.8.0",
+  "source": "53348db8715b06b1e77da0252a42f799431e0703b5091809e0903be28b43d146",
+  "binaries": {
+    "autoloop": "20ec9e1f7360ffe5b3baf4fe395b19a30d9269e116babb8bbc6352b2430339af",
+    "autoloop-darwin-amd64": "f9375e3726336152268f8c696eef4c96b2f881c89aeff399093b943f1bee2fd1",
+    "autoloop-linux-amd64": "71210e6cf43f62aa9e9a0106d6ef9f644ff9ed9028ce0f492e655f61ce5e961f",
+    "autoloop-linux-arm64": "043c1c9792380a375bbf9a0b01e38a5efb00bf6e74c4a01b250b811518a8211a",
+    "autoloop.exe": "5136698f4be6f7415466ea7d1c78aa4372d0bec13ae48de02303dfcbf1e419d6"
+  }
+}

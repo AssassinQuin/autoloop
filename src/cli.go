@@ -36,7 +36,10 @@ func newFlagSet(name string) *flag.FlagSet {
 func cmdRun(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return Run(ctx, cfgPath)
+	if len(args) > 1 || len(args) == 1 && (strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-")) {
+		return fmt.Errorf("usage: run [objective]")
+	}
+	return runObjective(ctx, cfgPath, strings.Join(args, ""))
 }
 
 func cmdValidate(args []string) error {
@@ -46,15 +49,22 @@ func cmdValidate(args []string) error {
 	}
 	var errs []string
 	fmt.Printf("config: ok (workdir=%s)\n", cfg.Workdir)
-	if cfg.Goal != nil {
-		path := filepath.Join(cfg.Workdir, "queue.json")
-		if _, statErr := os.Stat(path); statErr == nil {
-			if q, err := LoadQueue(path); err != nil {
+	path := filepath.Join(cfg.Workdir, "queue.json")
+	if _, statErr := os.Stat(path); statErr == nil {
+		if q, err := LoadQueue(path); err != nil {
+			errs = append(errs, err.Error())
+		} else {
+			r := runner{cfg: cfg, queue: q}
+			if err := r.bindGoal(); err != nil {
 				errs = append(errs, err.Error())
-			} else if err := (&runner{cfg: cfg, queue: q}).bindGoal(); err != nil {
-				errs = append(errs, err.Error())
+			} else {
+				cfg.Goal = r.cfg.Goal
 			}
 		}
+	} else if !os.IsNotExist(statErr) {
+		errs = append(errs, statErr.Error())
+	}
+	if cfg.Goal != nil {
 		fmt.Printf("goal: %s (max_rounds=%d, max_stalled=%d)\n", cfg.Goal.Objective, cfg.Goal.MaxRounds, cfg.Goal.MaxStalled)
 	}
 	// 高风险权限模式出提醒（不算失败）：白名单里保留 bypassPermissions 是给隔离容器的
@@ -113,7 +123,7 @@ func cmdValidate(args []string) error {
 			probeEnv = append(probeEnv, "MSYS_NO_PATHCONV=1")
 		}
 		probe := a.Cmd + " --version"
-		out, code, _, serr := RunViaShell(shellSafe(cfg), probe, cfg.Root, probeEnv, 60*time.Second)
+		out, code, _, serr := runCLI(context.Background(), cfg.Shell, a.Cmd, []string{"--version"}, cfg.Root, probeEnv, nil, 60*time.Second, func(string) {})
 		if serr != nil || code != 0 {
 			errs = append(errs, fmt.Sprintf("agent cmd probe failed (%s): exit=%v err=%v", probe, code, serr))
 		} else {
@@ -142,18 +152,10 @@ func cmdValidate(args []string) error {
 
 	// 三个知识文件的存在性一起核：rules（配置路径或 exe 相对）、binding、lessons。
 	// rules/binding 缺 = 每格必炸，报错；lessons 缺席是合法口径（整段不注入），只提示
-	rulesPath := cfg.RulesFile
-	if rulesPath == "" {
-		if exe, err := os.Executable(); err == nil {
-			rulesPath = filepath.Join(filepath.Dir(exe), "..", "rules.md")
-		}
-	}
-	if rulesPath == "" {
-		errs = append(errs, "rules: cannot resolve (no rules_file configured)")
-	} else if _, err := os.ReadFile(rulesPath); err != nil {
-		errs = append(errs, fmt.Sprintf("rules %s unreadable: %v", rulesPath, err))
+	if _, err := readRulesAt(cfg.RulesFile, ""); err != nil {
+		errs = append(errs, fmt.Sprintf("rules %s unreadable: %v", cfg.RulesFile, err))
 	} else {
-		fmt.Printf("rules: ok (%s)\n", rulesPath)
+		fmt.Println("rules: ok")
 	}
 	if cfg.LessonsFile != "" {
 		if _, err := os.ReadFile(cfg.LessonsFile); err != nil {
@@ -352,6 +354,16 @@ func cmdStatus(args []string) error {
 		q = &Queue{}
 	}
 	r := &runner{cfg: cfg, queue: q, workdir: cfg.Workdir}
+	fmt.Printf("AutoLoop %s · %s\n", driverVersion, driverHash)
+	if q.Goal == nil && cfg.Goal == nil {
+		if cfg.MinWindow > 0 {
+			fmt.Printf("队列自动补格 · 窗口 %d\n", cfg.MinWindow)
+		} else if cfg.DefaultVerify != "" && len(q.Cells) == 0 {
+			fmt.Println("等待目标 · run \"目标描述\"")
+		} else {
+			fmt.Println("固定队列 · 排空即停")
+		}
+	}
 	if len(q.Cells) == 0 && q.Goal == nil {
 		fmt.Println("面板空（尚无任何格）")
 	} else {
@@ -381,7 +393,7 @@ func cmdStatus(args []string) error {
 	fmt.Println("角色路由：" + roleRoutes(cfg))
 	for _, role := range roleNames(cfg) {
 		a := effectiveAgent(cfg, &Cell{Agent: role})
-		if a.RetryModel != "" || len(a.SubagentModels) > 0 || a.ContextChars > 0 {
+		if a.RetryModel != "" || len(a.SubagentModels) > 0 || a.ContextChars > 0 || a.Transport != "" {
 			fmt.Printf("  %s%s\n", role, modelPolicy(a))
 		}
 	}
@@ -426,14 +438,6 @@ func renderQueueText(q *Queue) string {
 		fmt.Fprintf(&b, "- %s [%s] %s %s（重试 %d）\n", c.ID, c.Kind, c.Status, c.Title, c.Retries)
 	}
 	return b.String()
-}
-
-func shellSafe(cfg Config) string {
-	s, err := ResolveShell(cfg.Shell)
-	if err != nil {
-		return "/bin/sh"
-	}
-	return s
 }
 
 // quoteIfNeeded 把路径拼进 shell 命令串：不在安全字符集里的（空格、$、引号、元字符）

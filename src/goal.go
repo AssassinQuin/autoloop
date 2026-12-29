@@ -54,6 +54,7 @@ func (g *GoalConfig) validate() error {
 
 // 验收待办与格子通过同一次存盘。进程中断后先补验收，不重复发车或重复累计停滞次数。
 type GoalState struct {
+	FromCLI      bool       `json:"from_cli,omitempty"`
 	History      []string   `json:"history,omitempty"`
 	Spec         GoalConfig `json:"spec"`
 	Rounds       int        `json:"rounds"`
@@ -65,7 +66,24 @@ type GoalState struct {
 	Score        *float64   `json:"score,omitempty"`
 }
 
-func (r *runner) bindGoal() error {
+func (r *runner) bindGoal() error { return r.bindObjective("") }
+
+func (r *runner) bindObjective(objective string) error {
+	queue, cfg := r.queue, r.cfg
+	// 一句话目标只复用配置中的验收命令，队列不能自行提供可执行命令。
+	if queue.Goal != nil && queue.Goal.FromCLI && objective == "" {
+		objective = queue.Goal.Spec.Objective
+	}
+	if objective != "" {
+		if cfg.Goal != nil || strings.TrimSpace(cfg.DefaultVerify) == "" {
+			return fmt.Errorf("run objective requires default_verify in a queue configuration; use init --verify or run a configured goal without arguments")
+		}
+		r.cfg.Goal = &GoalConfig{Objective: objective, Verify: cfg.DefaultVerify}
+		if err := r.cfg.Goal.validate(); err != nil {
+			return err
+		}
+	}
+
 	g := r.queue.Goal
 	if g != nil {
 		if r.cfg.Goal == nil || !reflect.DeepEqual(g.Spec, *r.cfg.Goal) {

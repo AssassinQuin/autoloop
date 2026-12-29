@@ -37,13 +37,13 @@ func TestInitScaffoldsProject(t *testing.T) {
 	if err := cmdInit(nil); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	// 配置骨架：JSON 合法、探测到的 MCP 进了 mcp_allow、agents 空注册表在场
+	// 配置骨架：JSON 合法、默认不导入本机 MCP、agents 空注册表在场
 	data, err := os.ReadFile(cfgFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(data)
-	for _, want := range []string{`"private/autoloop"`, `"ssh-mcp"`, `"plug-mcp"`, `"AskUserQuestion"`, `"agents": {}`} {
+	for _, want := range []string{`"private/autoloop"`, `"mcp_allow": []`, `"AskUserQuestion"`, `"agents": {}`} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("scaffold missing %s:\n%s", want, s)
 		}
@@ -55,9 +55,8 @@ func TestInitScaffoldsProject(t *testing.T) {
 	if data, err = os.ReadFile(filepath.Join(dir, "private", "autoloop", "binding.md")); err != nil || !strings.Contains(string(data), "模板：全绿") {
 		t.Fatalf("binding scaffold should come from template: err=%v data=%q", err, data)
 	}
-	coder, err := os.ReadFile(filepath.Join(dir, "private", "autoloop", "rules-coder.md"))
-	if err != nil || !strings.Contains(string(coder), "单元测试是第一交付物") {
-		t.Fatalf("coder rules scaffold must carry unit-test discipline: err=%v", err)
+	if _, err := os.Stat(filepath.Join(dir, ".claude", "agents")); !os.IsNotExist(err) {
+		t.Fatal("unexpected project agents")
 	}
 	// 再跑一次必须拒绝——init 不覆盖
 	if err := cmdInit(nil); err == nil || !strings.Contains(err.Error(), "already exists") {
@@ -88,7 +87,7 @@ func TestInitGeneratesProjectAgents(t *testing.T) {
 	cfgPath = cfgFile
 	defer func() { cfgPath = savedCfg }()
 
-	if err := cmdInit(nil); err != nil {
+	if err := cmdInit([]string{"--project-agents"}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	coder, err := os.ReadFile(old)
@@ -137,7 +136,7 @@ func TestInitAgentTemplatesTakePrecedence(t *testing.T) {
 	cfgPath = cfgFile
 	defer func() { cfgPath = savedCfg }()
 
-	if err := cmdInit(nil); err != nil {
+	if err := cmdInit([]string{"--project-agents"}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, ".claude", "agents", "autoloop-coder.md"))

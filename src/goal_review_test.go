@@ -68,7 +68,8 @@ func TestCodexTransport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd, err := new(codexStream).command(effectiveAgent(cfg, &Cell{Agent: "dev"}), t.TempDir())
+		args, err := new(codexStream).arguments(effectiveAgent(cfg, &Cell{Agent: "dev"}), t.TempDir())
+		cmd := strings.Join(args, " ")
 		if err != nil {
 			t.Fatal(err)
 		}

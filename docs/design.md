@@ -74,26 +74,25 @@
 autoloop/
   .claude-plugin/plugin.json
   .claude-plugin/marketplace.json      本地 marketplace，供 /plugin marketplace add 与 install
-  bin/autoloop                          启动脚本（POSIX shell，按 uname 选平台产物再 exec），入库
-  bin/autoloop-<平台>.<ext>             三个平台构建产物，发布时入库（第 17 节）；bin/ 自动进 Bash 的 PATH
+  dist/autoloop/bin/                    五个平台原生程序，名称见 README
   skills/autoloop/SKILL.md              薄 skill：负责人说「自主模式」时模型做什么
-  rules.md                              驱动器每次喂给短会话的规则全文
-  scripts/build.sh                      一次构建三个平台，产出 dist/（可安装的插件目录）
+  rules.md                              公共与按职责选取的规则
+  scripts/build/                        Go 构建和发布一致性校验
   src/                                  Go 模块与测试
 ```
 
-这一版没有 hook。可执行文件随插件仓库分发：发布时三平台产物入库，目标机装/更插件即得二进制，不需要 Go（第 17 节）；`scripts/build.sh` 产出 `dist/autoloop/` 供本机自测。设计文档先落在本仓库 `docs/superpowers/specs/`，建仓时随迁。
+项目无 hook。内嵌规则和模板支持独立部署。发布包收录五个平台程序，详见 §17。
 
 ## 7. 驱动器
 
-命令七个：`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省当前目录的 `autoloop.json`。
+命令八个：`version`、`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省当前目录的 `autoloop.json`。
 
 **`run` 的主循环**
 
 1. 校验配置；把上次异常退出留在 `running` 的格复位为 `pending`；写锁文件（含 pid），重复启动直接退出并报错。
 2. 每轮开头依次检查，任一命中即停并写 `NEEDS-ATTENTION.md`：有停止请求文件；尝试次数达到上限；机器守护等待超时。
 3. 机器守护：运行配置里的 `admit` 命令，退出码 0 才放行。不通过则按间隔重试并每次打一行读数（已等多久、上限多久）；命令启动失败或超时按不通过处理。
-4. 补格：活格（未完成）少于 `min_window` 时，在队尾加一格内置的「补格」任务，同时最多存在一格。
+4. 补格：显式配置 min_window ≥ 2 后，活格（未完成）少于 `min_window` 时，在队尾加一格内置的「补格」任务，同时最多存在一格。
 5. 取第一格 `pending`；没有则停（队列排空）。
 6. 执行该格：
    - `run` 类：运行 `cmd`，带超时。
@@ -126,9 +125,9 @@ autoloop/
 
 ## 8. 短会话
 
-每次调用由三段拼成，前两段逐字不变（所有格共用，便于缓存命中）：
+同一角色的公共规则和项目绑定保持稳定，便于复用提示缓存。
 
-1. `rules.md` 全文：从现有 skill 提炼的通用纪律——闸门决定数字、自决三问、不问人（做不了就停下说明）、阶段闸四件套、发车自证、大读取派子代理、批量走 MCP、工具化与复盘。
+1. `rules.md` 公共约束与当前角色段。未分段的项目规则全文保留。
 2. 项目绑定文件全文：配置里 `binding` 指向的项目文件，写「全绿」定义、管线命令、路径、口径。
 3. 本格任务：编号、标题、说明、验证命令、第几次尝试、上次失败时的验证输出尾部与日志尾部、`autoloop` 可执行文件的绝对路径、放弃通道的文件路径。重试格（第 2 次起）另带幂等提醒：上一轮可能留下半截产物，先核对现状再动手。
 
@@ -159,7 +158,7 @@ autoloop/
 
 1. 没有配置和绑定文件就先补出来。
 2. `autoloop preflight`，缺一不发。
-3. 从项目路线写首批任务进队列，不少于 `min_window` 格，每格带验证命令。
+3. 从项目路线写首批任务进队列，默认只执行已排任务，每格带验证命令。
 4. 后台启动 `autoloop run`，然后自证三件：进程在、日志落盘、日志在推进。
 5. 报告面板与下一步，会话结束。循环不在这个会话里。
 
@@ -235,7 +234,7 @@ autoloop/
 - Go 包的划分、数据结构与测试组织。
 - 提示词经标准输入还是参数传入。
 - `logs/` 的轮转与清理策略（配置项留给项目）。
-- `scripts/build.sh` 与 marketplace 清单的具体内容。
+- Go 构建工具与 marketplace 清单见 §17。
 - `status` 的排版。
 
 ## 15. 复盘格（已实现，2026-12-28——负责人指令「定期复盘要实现」，提前于 Windows 验收）
@@ -276,22 +275,11 @@ autoloop/
 
 **实现落点（2026-12-28）**：配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`input_tokens`、`output_tokens`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；检查点在每格结束与 admit 等待循环每轮。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
 
-## 17. 版本、分发与更新（已定，Windows 验收通过后实现）
+## 17. 版本、分发与更新
 
-负责人 2026-12-28 拍板：发版要有版本号、走 git 自动更新、所有平台不用自己编译。官方机制先核实（2026-12-28 实抓，出处见来源）：git 型 marketplace 的更新 = 检查远端后**整仓重新 clone 替换**，已装插件跑的是 cache 副本（版本变则装新副本，旧副本 14 天后清理）；`bin/` 是官方标准布局，插件启用期间挂 Bash 工具的 PATH（排在用户 PATH 之后，遮不住系统命令）；**二进制以普通 git blob 进插件仓库是机制内做法**，Git LFS 是明确反模式（clone 永不拉 LFS 内容，只得到指针文件）；marketplace 没有任何字段能替用户打开 auto-update。
+版本来自 `.claude-plugin/plugin.json`。发布流程为更新版本、运行 `go run ./scripts/build`、运行 `go run ./scripts/build -check`、提交发行物、打标签并推送。构建工具用 Go 和 Git，先编译五个平台到忽略目录 dist-bin，再通过同目录临时文件替换插件文件。运行中的进程不会自更新。未提交的构建输入会在 commit 后标记 dirty。
 
-**决定：单通道 = 插件仓库本身。** 不另设 GitHub Releases 渠道——官方未背书 Release 资产 URL 做 archive 源，多一条通道多一份漂移。
-
-- **版本号**：只写在 plugin.json 的 `version`（官方推荐二选一：每次发版 bump，或两边都不写随 commit；两边都写时 plugin.json 胜出且 validate 警告）。`scripts/build.sh` 读它连同 commit short hash 一起经 `-ldflags` 注入二进制；`autoloop version` 打印「版本 + commit」，run 启动日志首行自报同一身份，每格提示词运行参数快照也带版本与 commit——模型分析「当前哪份二进制在跑」以运行二进制自报为准，不凭路径猜；git tag `v<version>` 镜像。
-- **bin/ 入库**（推翻第 6 节与 §12 设计者自定的「不进 git」）：`bin/autoloop-darwin-arm64`、`bin/autoloop-linux-amd64`、`bin/autoloop-windows-amd64.exe` 三个平台产物 + `bin/autoloop` 启动脚本（POSIX shell，按 `uname` 选产物再 exec——bin/ 不做平台分发是官方明说的，选型靠启动脚本）。普通 blob，禁 LFS；每次发版约 +6 MB 历史，可接受。
-- **发版**：开发机 `scripts/release.sh`：bump plugin.json → build.sh 产物写入 bin/ → commit「release vX.Y.Z」→ 打 tag → push。GitHub Actions 在 tag 上跑三平台测试矩阵（ubuntu/macos/windows × UTC/Asia/Shanghai/America/New_York）作闸门，红了删 tag 修完重来；CI 不回写仓库。
-- **更新**：目标机一次 `/plugin marketplace add <owner>/autoloop`。默认手动 `claude plugin update autoloop@<marketplace>`；要自动，用户在 `/plugin` → Marketplaces 里打开 auto-update（开启后每个交互会话首条消息后随机 ≤10 分钟刷新一次）。插件侧无法替用户开启，README 写明这两条。
-- **与长跑的关系**：更新替换的是盘上 cache 副本，运行中的驱动器继续跑旧二进制，下次发车生效——**不做运行中自更**（Windows 锁运行中的 exe，自更换是新的失败面）。
-- **已知限制**：claude.ai/组织同步拒收带顶层 bin/ 的插件（官方明文）——本插件只走 Claude Code marketplace 渠道，不受影响；Windows 上插件 bin/ 里 `.exe` 的 PATH 行为文档未写明，由启动脚本规避，验收实测。
-
-**实现落点（2026-12-28，提前落地部分发版机制）**：marketplace source 自此指向 `./dist/autoloop`（build.sh 的干净组装：无 src/workdir/运行时状态，实测缓存 47M→18M）；版本号只写在 plugin.json，`claude plugin marketplace update` + `claude plugin update` 按版本号快照到 `~/.claude/plugins/cache/autoloop-local/autoloop/<版本>/`，重启会话生效。build.sh 的 bin/ 副本用「临时文件 + mv」原子换 inode——macOS 对运行中可执行文件原地覆写会污染签名校验，之后经该路径的新 exec 一律 SIGKILL（当日更新插件实测踩坑）。
-
-**bin/ 入库落地（2026-12-29，负责人确认宿主双二进制方案）**：`.gitignore` 裸 `bin/` 收窄为 `/bin/` 后，宿主双二进制（darwin + windows.exe）入库随 git 分发，远程 clone 即得 bin/，目标机免装 Go 的承诺成立；linux-amd64 产物仍只在本地 `dist-bin/` 不入库，`bin/autoloop` 启动脚本未做——名义三产物未齐，linux 目标机暂走自编译或手动放置。
+marketplace 指向 `dist/autoloop`。bin 下的 autoloop 保持 Apple Silicon 路径，autoloop.exe 对应 Windows x64，其余文件按系统和架构命名。每个程序内嵌项目绑定模板、项目角色模板与默认规则。发布清单 release.json 保存源文件摘要、版本和各平台二进制摘要，-check 同时逐项比对发布资源。历史规划和验收记录仅保存在源码仓库。version 输出当前程序平台、路径和版本，当相邻 AutoLoop 插件清单版本不一致时返回错误。
 
 **项目隔离（负责人 2026-12-28 定稿「用户级别插件，项目级别任务，所有信息保存在自己项目目录中，不提交 git」）**：①插件装 user 级——技能入口处处可见，发不发车由各项目自己决定；②任务层全项目级：`autoloop.json`、绑定文件、workdir（queue/journal/logs/锁）、驱动器二进制副本（钉在项目内如 `private/autoloop/bin/`）一律放本项目目录，绑定文件禁止引用其他仓库的 dist 路径或裸 `autoloop`——当日已断开各接入项目对本仓库 dist 的跨仓库引用；③这些项目内信息不入库：workdir 与各项目私目录（如 `private/`）由项目各自 gitignore，本仓库自己的 `autoloop.json` 亦入 ignore；不提交 git。
 
@@ -352,17 +340,13 @@ Codex 通过 stdin 接收提示词。只解析 stdout JSONL，正常结束要求
 - **校验**：`Run` 启动对整条队列核角色存在（内置 worker/planner 恒有效），未知角色拒绝启动并报出格 id；`queue add --agent` 同一口径当场拒。
 - 角色怎么划（coder/docs/infra/reviewer…）是项目自己的事——驱动器只管解析、覆盖与分发，不做角色语义。真实循环的分析结论：基础设施探查类格值得配低轮数+便宜模型（结论是读数不是产物），代码生成类格配强模型+全工具，文档收口类格配中档模型+专用纪律册。
 
-**Claude 默认初始化（`autoloop init`，负责人 2026-12-28 指令「要有个插件初始化，配置相关内容……充分利用机器上不同的 mcp、skill、插件」）**：新项目接入的一条命令。做五件事，不碰已有配置（autoloop.json 已存在即拒，改配置是人的事）：
+**初始化与角色规则**
 
-1. **探测本机能力**：claude 解析形态、shell、可用的 MCP server（user 级 + 全部插件缓存聚合，同一套解析器）、已装插件清单。
-2. **生成 `autoloop.json` 骨架**：workdir/binding 钉在 `private/autoloop/`（项目隔离定稿口径）；`agent.mcp_allow` 直接写探测到的 server 名单——机器有什么就挂什么；模型留空（选型是项目的事）；`agents: {}` 空注册表——**详细角色配置归各项目，插件不预设**。
-3. **铺知识文件骨架**：workdir 建好；绑定文件从插件自带的模板铺出（缺模板则落最小占位）；`rules-coder.md` 代码角色纪律册骨架——**单元测试是第一交付物**（先测后码、边界与错误路径有测试、测行为不测实现细节）。
-4. **生成项目级子 agent**：扫描项目栈特征文件（go.mod/package.json/pyproject 等）生成最小 `.claude/agents/`（`autoloop-coder`/`autoloop-reviewer`，带该栈测试命令），供格子会话经 Agent 工具派发。**注册形式**（负责人 2026-12-28 指令「不同项目需要的子 agent 功能可能不一样，应该是注册形式，他们可能使用不同 mcp、skill」）：`.claude/agents` 目录本身即注册表——项目增删改 .md 文件就是注册/注销/改能力，Go 代码里没有角色分支；生成的文件不设 tools 白名单，机器上的 MCP 工具与 skill 默认全可用，要限定或换能力（不同 MCP、skill）由项目直接改写文件。用法向每格会话声明：`rules.md` 通用层「子 agent 注册表」节写明前缀语义、能力默认全可用、增删文件即注册、与配置 `agents` 段的分工（那边管发车参数，这边管会话内派发）。`autoloop-` 前缀把归属划清——这些只为 autoloop 循环而设，普通会话不自动触发（描述里写明）；已有文件一律跳过不覆盖——项目级配置归项目。
-5. **报告与下一步**：探测读数 + 该改哪几处（选模型、填排产路线、按需配 agents 角色分层）→ `validate` → 按 binding 发车。
-
-**单元测试纪律**（负责人同指令「代码生成重点设计单元测试，让代码更健壮」）：进 `rules.md` 工程纪律通用层 + `rules-coder.md` 骨架——代码格的第一交付物是测试：关键路径先写测试再写实现；公开函数的边界条件与错误路径都有测试；测试断言行为与读数，不绑定实现细节；健壮性由「错误路径也测过」证明，不由「没炸过」证明。
+新建 Claude 项目默认写空 MCP 列表，不自动扫描和挂载插件，显式传入 --project-agents 才在已识别项目中生成角色模板。Codex 仍沿用其 CLI 的 MCP 策略。默认规则按 plan、worker、review、refill、retro 分段，只注入公共规则和当前职责，未分段的自定义规则保留全文。每次审阅只携带本次任务证据和反馈，不追加历史经验。标准模型 CLI、MCP 查询和版本探测复用原生进程管理，参数逐项传入。Shell 用于项目命令、兼容旧包装命令和 Windows 批处理垫片。
 
 ## 20. 目标模式
+
+`init --verify` 写入 default_verify。首次 `run "目标"` 在取得工作目录锁后冻结目标和验收，后续直接 run 续跑。校验命令始终来自项目配置，validate 和 run 共用目标绑定校验。未配置 default_verify 的普通队列不接受额外目标参数。min_window 缺省为 0，未启用补格时成功排空正常结束，不写人工介入面板。显式指定的补格、复盘和拆解策略只作用于普通队列。
 
 顶层 `goal` 可选。用户定义 `objective` 与最终命令 `verify`，可补充 `direction`、`checks`、`max_rounds`、`max_stalled`。首次启动只接受空队列，规范化后将定义存入 queue.json，重启校验一致性。目标模式禁用配置热加载、手工增删格、补格、复盘及普通拆解。执行环境和脚本内容仍需项目自行保护。
 

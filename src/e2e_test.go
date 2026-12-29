@@ -196,8 +196,7 @@ func TestE2EReloadFailStops(t *testing.T) {
 
 func TestE2ETokenLedger(t *testing.T) {
 	// Token 用量端到端：result 事件的用量（含缓存读写 token）进 queue.json 与 journal，status 面板露出。
-	// min_window 缺省 5：ag 跑完（计一次）后补格会话再跑一次假模型（同价），
-	// 总量翻倍是确定性的：0.0125×2 / 11×2 / 22×2 / 33×2 / 44×2
+	// 缺省不补格，Token 只累计实际请求。
 	dir := t.TempDir()
 	workdir := filepath.Join(dir, "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
@@ -234,17 +233,17 @@ exit 0
 		t.Fatalf("exit %d", code)
 	}
 	q := readQueue(t, workdir)
-	if q.InputTokens != 22 || q.OutputTokens != 44 {
-		t.Fatalf("queue totals should carry usage (ag + refill session): in=%v out=%v", q.InputTokens, q.OutputTokens)
+	if q.InputTokens != 11 || q.OutputTokens != 22 {
+		t.Fatalf("queue totals should carry usage (single session): in=%v out=%v", q.InputTokens, q.OutputTokens)
 	}
-	if q.CacheReadInputTokens != 66 || q.CacheCreationInputTokens != 88 {
-		t.Fatalf("queue totals should carry cache usage (33×2/44×2): read=%v creation=%v", q.CacheReadInputTokens, q.CacheCreationInputTokens)
+	if q.CacheReadInputTokens != 33 || q.CacheCreationInputTokens != 44 {
+		t.Fatalf("queue totals should carry cache usage (33/44): read=%v creation=%v", q.CacheReadInputTokens, q.CacheCreationInputTokens)
 	}
 	jr, err := os.ReadFile(filepath.Join(workdir, "journal.jsonl"))
 	if err != nil || !strings.Contains(string(jr), `"cache_read_input_tokens":33`) || !strings.Contains(string(jr), `"cache_creation_input_tokens":44`) {
 		t.Fatalf("journal should record per-session cache usage (err=%v): %s", err, jr)
 	}
-	if _, out := cliRun(t, bin, "-c", cfgPath, "status"); !strings.Contains(out, "Token 用量") || strings.Contains(out, "$") || !strings.Contains(out, "缓存读 66 / 缓存写 88") {
+	if _, out := cliRun(t, bin, "-c", cfgPath, "status"); !strings.Contains(out, "Token 用量") || strings.Contains(out, "$") || !strings.Contains(out, "缓存读 33 / 缓存写 44") {
 		t.Fatalf("status panel should show the ledger with cache tokens: %s", out)
 	}
 }
@@ -269,7 +268,7 @@ func TestE2ELegacyBudget(t *testing.T) {
 
 func TestE2EAThreeCellsComplete(t *testing.T) {
 	bin := buildDriver(t)
-	cfgPath, workdir, _ := e2eEnv(t, "")
+	cfgPath, workdir, _ := e2eEnv(t, `, "min_window":5`)
 	writeQueue(t, workdir, []*Cell{
 		{ID: "r1", Kind: "run", Title: "一", Cmd: "echo one", Verify: "true", Status: "pending"},
 		{ID: "r2", Kind: "run", Title: "二", Cmd: "echo two", Verify: "true", Status: "pending"},
@@ -550,8 +549,8 @@ func TestE2EDCrashAndResume(t *testing.T) {
 	if q.Cells[0].Status != "done" || q.Cells[1].Status != "done" {
 		t.Fatalf("both cells should be done after resume: %+v %+v", q.Cells[0].Status, q.Cells[1].Status)
 	}
-	if q.Attempts != 4 { // d1 + d2(被杀) + d2(重做) + refill
-		t.Fatalf("attempts must continue across restart (want 4), got %d", q.Attempts)
+	if q.Attempts != 3 { // d1 + d2(被杀) + d2(重做)
+		t.Fatalf("attempts must continue across restart (want 3), got %d", q.Attempts)
 	}
 	counts := journalCounts(t, workdir)
 	if counts["pass"] != 2 { // d1 + d2(续跑)；d2 被杀那次不产 pass

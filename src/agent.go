@@ -4,6 +4,7 @@
 package main
 
 import (
+	"autoloop"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,7 +21,7 @@ const defaultAgentTimeout = 7200 * time.Second
 
 // 每格独占一个适配器，协议状态与临时文件不跨会话复用。
 type agentSession interface {
-	command(AgentCfg, string) (string, error)
+	arguments(AgentCfg, string) ([]string, error)
 	observe(line string) (tools []string, logLine bool)
 	finish(exit int) (string, SessionUsage, error)
 	close()
@@ -33,14 +34,11 @@ func newSession(provider string) agentSession {
 	return &claudeSession{}
 }
 
-func withModelAndArgs(cmd string, a AgentCfg) string {
+func withModelAndArgs(args []string, a AgentCfg) []string {
 	if a.Model != "" {
-		cmd += " --model " + quoteIfNeeded(a.Model)
+		args = append(args, "--model", a.Model)
 	}
-	for _, arg := range a.ExtraArgs {
-		cmd += " " + arg
-	}
-	return cmd
+	return append(args, a.ExtraArgs...)
 }
 
 // SessionUsage 是一次会话的用量观测。
@@ -78,10 +76,6 @@ func extractUsage(m map[string]any) SessionUsage {
 // tools 是本次会话用过的工具名（去重、保序）供审计；usage 是会话 Token 用量；
 // logf 可为 nil（驱动器日志出口）。
 func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any), runtimeNote string) (normalEnd bool, tail string, logPath string, tools []string, usage SessionUsage) {
-	shell, err := ResolveShell(cfg.Shell)
-	if err != nil {
-		return false, "shell resolve: " + err.Error(), "", nil, SessionUsage{}
-	}
 	if !RoleKnown(cfg, roleFor(cell)) {
 		return false, "unknown agent role: " + roleFor(cell), "", nil, SessionUsage{}
 	}
@@ -105,18 +99,23 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if len(eff.SubagentModels) > 0 {
 		runtimeNote += "\n- 会话内助手：" + helperList(eff) + "。简单任务直接完成；如确需派发，仅选对应助手，给最小范围和验收标准，勿重复读取或递归派发。"
 	}
-	prompt := BuildPrompt(string(rules), string(binding), contextTail(loadLessons(cfg.LessonsFile), eff.ContextChars), cell, attempt, contextTail(lastFail, eff.ContextChars), selfExe, giveupPath, runtimeNote)
+	lessons := ""
+	if cell.ReviewOf == "" {
+		lessons = contextTail(loadLessons(cfg.LessonsFile), eff.ContextChars)
+	}
+	prompt := BuildPrompt(roleGuidance(string(rules), cell), string(binding), lessons, cell, attempt, contextTail(lastFail, eff.ContextChars), selfExe, giveupPath, runtimeNote)
 
+	var policy []string
 	if eff.Provider == "codex" && eff.MCPAllow != nil {
 		flags, err := codexMCPFlags(ctx, cfg, eff)
 		if err != nil {
 			return false, err.Error(), "", nil, SessionUsage{}
 		}
-		eff.Cmd += flags
+		policy = flags
 	}
 	session := newSession(eff.Provider)
 	defer session.close()
-	cmd, err := session.command(eff, cfg.Workdir)
+	args, err := session.arguments(eff, cfg.Workdir)
 	if err != nil {
 		return false, err.Error(), "", nil, SessionUsage{}
 	}
@@ -178,7 +177,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		defer live.Close()
 		fmt.Fprintf(live, "=== attempt %d %s ===\n", attempt, time.Now().Format(logTimeLayout))
 	}
-	out, code, timedOut, _ := RunViaShellStreamCtx(ctx, shell, cmd, root, env, []byte(prompt), timeout, func(ln string) {
+	out, code, timedOut, spawnErr := runCLI(ctx, cfg.Shell, eff.Cmd, append(policy, args...), root, env, []byte(prompt), timeout, func(ln string) {
 		names, logLine := session.observe(ln)
 		if !logLine {
 			return
@@ -193,6 +192,9 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	})
 
 	message, u, sessionErr := session.finish(code)
+	if spawnErr != nil {
+		sessionErr = spawnErr
+	}
 	u.Model = eff.Model
 	normalEnd = sessionErr == nil && !timedOut
 	switch {
@@ -456,5 +458,9 @@ func readRulesFile(selfExe string) ([]byte, error) {
 		selfExe = exe
 	}
 	p := filepath.Join(filepath.Dir(selfExe), "..", "rules.md")
-	return os.ReadFile(p)
+	data, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		return assets.Files.ReadFile("rules.md")
+	}
+	return data, err
 }

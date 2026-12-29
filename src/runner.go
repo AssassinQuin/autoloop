@@ -580,7 +580,9 @@ func lastFailNote(cell *Cell) string {
 }
 
 // Run 是 run 子命令的入口：装载、锁、守护、主循环。
-func Run(ctx context.Context, cfgPath string) error {
+func Run(ctx context.Context, cfgPath string) error { return runObjective(ctx, cfgPath, "") }
+
+func runObjective(ctx context.Context, cfgPath, objective string) error {
 	cfg, err := LoadConfig(cfgPath)
 	if err != nil {
 		return err
@@ -588,6 +590,11 @@ func Run(ctx context.Context, cfgPath string) error {
 	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
 		return fmt.Errorf("workdir: %w", err)
 	}
+	release, err := AcquireLock(cfg.Workdir)
+	if err != nil {
+		return err
+	}
+	defer release()
 	queuePath := filepath.Join(cfg.Workdir, "queue.json")
 	var queue *Queue
 	if _, err := os.Stat(queuePath); err == nil {
@@ -615,15 +622,20 @@ func Run(ctx context.Context, cfgPath string) error {
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		r.cfgAbsPath = abs
 	}
-	release, err := AcquireLock(cfg.Workdir)
-	if err != nil {
-		return err
+
+	if objective == "" && cfg.DefaultVerify != "" && queue.Goal == nil && len(queue.Cells) == 0 {
+		return fmt.Errorf("missing objective: run \"<objective>\"")
 	}
-	defer release()
-	if err := r.bindGoal(); err != nil {
+	if err := r.bindObjective(objective); err != nil {
 		return err
 	}
 
+	if objective != "" && !queue.Goal.FromCLI {
+		queue.Goal.FromCLI = true
+		if err := r.saveQueue(queuePath); err != nil {
+			return err
+		}
+	}
 	selfExe, _ := os.Executable()
 	// 启动即自报身份：排障时 journal 首行就能对上「哪份二进制在跑」
 	r.logf("驱动器启动：版本 %s（commit %s）", driverVersion, driverHash)
@@ -652,6 +664,10 @@ func Run(ctx context.Context, cfgPath string) error {
 		}
 		if ctx.Err() != nil {
 			return nil // 正常收摊：锁由 defer 释放，running 复位留给下次启动
+		}
+		if r.cfg.Goal == nil && r.cfg.MinWindow == 0 && len(r.queue.Cells) > 0 && r.queue.Next() == nil && r.queue.BlockedHead() == "" && r.queue.LiveCount() == 0 {
+			r.logf("队列已完成")
+			return nil
 		}
 		if reason := r.budgetExceeded(); reason != "" && r.cfg.Goal == nil {
 			r.needsAttention(reason, fmt.Sprintf("尝试已达上限 %d", r.cfg.MaxAttempts))

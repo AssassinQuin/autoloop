@@ -40,8 +40,8 @@ func TestLoadConfigValid(t *testing.T) {
 	if cfg.Agent.Cmd != "claude -p" || cfg.Agent.PermissionMode != "auto" {
 		t.Fatalf("agent fields roundtrip broken: %+v", cfg.Agent)
 	}
-	// 缺省值（台账 Task2 裁决）：min_window 5 / max_retries 3 / max_turns 200 / max_attempts 1000
-	if cfg.MinWindow != 5 || cfg.MaxRetries != 3 || cfg.Agent.MaxTurns != 200 || cfg.MaxAttempts != 1000 {
+	// 缺省值（台账 Task2 裁决）：min_window 0 / max_retries 3 / max_turns 200 / max_attempts 1000
+	if cfg.MinWindow != 0 || cfg.MaxRetries != 3 || cfg.Agent.MaxTurns != 200 || cfg.MaxAttempts != 1000 {
 		t.Fatalf("defaults wrong: %+v", cfg)
 	}
 	if cfg.Admit != nil {

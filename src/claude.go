@@ -13,18 +13,13 @@ type claudeSession struct {
 	legacy strings.Builder
 }
 
-func (c *claudeSession) command(eff AgentCfg, workdir string) (string, error) {
-	cmd := eff.Cmd
-	// stream-json + verbose：边跑边吐 JSONL 事件，驱动器实时写 live log——
-	// 旧的 --output-format json 攒到最后才出结果，tail 的人全程看不到格内推进
-	cmd += " --max-turns " + strconv.Itoa(eff.MaxTurns) +
-		" --output-format stream-json --verbose" +
-		" --permission-mode " + eff.PermissionMode
+func (c *claudeSession) arguments(eff AgentCfg, workdir string) ([]string, error) {
+	cmd := []string{"--max-turns", strconv.Itoa(eff.MaxTurns), "--output-format", "stream-json", "--verbose", "--permission-mode", eff.PermissionMode}
 	if len(eff.AllowedTools) > 0 {
-		cmd += " --allowedTools " + strings.Join(eff.AllowedTools, ",")
+		cmd = append(cmd, "--allowedTools", strings.Join(eff.AllowedTools, ","))
 	}
 	if len(eff.DisallowedTools) > 0 {
-		cmd += " --disallowedTools " + strings.Join(eff.DisallowedTools, ",")
+		cmd = append(cmd, "--disallowedTools", strings.Join(eff.DisallowedTools, ","))
 	}
 	// MCP 白名单：驱动器自己解析每个名字的定义（user 级 → 插件清单），生成临时
 	// 配置（0600）再用 --strict-mcp-config 独占挂载——项目不再手写 mcp 配置文件。
@@ -32,23 +27,23 @@ func (c *claudeSession) command(eff AgentCfg, workdir string) (string, error) {
 	if eff.MCPAllow != nil {
 		defs, _, err := resolveMCPAllow(eff.MCPAllow)
 		if err != nil {
-			return "", fmt.Errorf("mcp_allow resolve: %w", err)
+			return nil, fmt.Errorf("mcp_allow resolve: %w", err)
 		}
 		mcpFile, err := writeTempJSON(workdir, "mcp-allow-*.json", map[string]any{"mcpServers": defs})
 		if err != nil {
-			return "", fmt.Errorf("mcp config write: %w", err)
+			return nil, fmt.Errorf("mcp config write: %w", err)
 		}
 		c.temp = append(c.temp, mcpFile) // 临时白名单可能含凭证，会话结束即删
-		cmd += " --strict-mcp-config --mcp-config " + quoteIfNeeded(mcpFile)
+		cmd = append(cmd, "--strict-mcp-config", "--mcp-config", mcpFile)
 	}
 	// bundled_skills=false：驱动器生成最小 settings（0600），项目不再手写 settings 文件
 	if !eff.BundledSkills {
 		settingsFile, err := writeTempJSON(workdir, "settings-agent-*.json", map[string]any{"disableBundledSkills": true})
 		if err != nil {
-			return "", fmt.Errorf("settings write: %w", err)
+			return nil, fmt.Errorf("settings write: %w", err)
 		}
 		c.temp = append(c.temp, settingsFile)
-		cmd += " --settings " + quoteIfNeeded(settingsFile)
+		cmd = append(cmd, "--settings", settingsFile)
 	}
 	if len(eff.SubagentModels) > 0 {
 		defs := map[string]map[string]any{}
@@ -69,10 +64,10 @@ func (c *claudeSession) command(eff AgentCfg, workdir string) (string, error) {
 		}
 		path, err := writeTempJSON(workdir, "claude-agents-*.json", defs)
 		if err != nil {
-			return "", fmt.Errorf("write claude roles: %w", err)
+			return nil, fmt.Errorf("write claude roles: %w", err)
 		}
 		c.temp = append(c.temp, path)
-		cmd += " --agents " + quoteIfNeeded(path)
+		cmd = append(cmd, "--agents", path)
 	}
 	return withModelAndArgs(cmd, eff), nil
 }

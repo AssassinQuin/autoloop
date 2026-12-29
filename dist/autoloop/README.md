@@ -2,6 +2,21 @@
 
 **给出目标和验收命令，autoloop 自动拆任务、执行、复测，并根据结果调整下一步。** 可以让 Claude Code 规划、Codex 执行，也可以全程使用同一个后端。已有手工队列仍按原方式运行。
 
+## 快速开始
+
+在项目根目录指定一个能独立判断交付是否完成的命令。示例中的脚本由项目提供，退出 0 表示已达标，1 表示还需工作，其他退出码表示检查异常。
+
+```sh
+autoloop init --provider codex --verify 'bash scripts/check-login.sh'
+autoloop validate
+autoloop run "完成登录模块并通过集成测试"
+autoloop status
+```
+
+默认后端是 Claude Code。首次运行把目标保存到独立工作目录，之后用 `autoloop run` 续跑。若已达标，直接读取报告，无需再调用模型。一个工作目录绑定一个目标，换目标用新的配置名，如 `autoloop -c next.json init --verify '...'`。验收脚本需要覆盖目标功能，已有测试全绿时驱动会直接结束。
+
+需要手工排队时只运行 `autoloop init`，然后使用 `queue add` 和 `run`。默认排空即停，显式设置 `min_window` 为 2 以上才自动补格。旧配置保留已写入的窗口值，设为 0 可关闭。
+
 ## 从一个可验证的目标开始
 
 例如，项目已有脚本 `scripts/check-p95.sh`，能测延迟并跑回归测试。在项目根目录运行以下命令，首次运行前核对生成的项目绑定和验收脚本。
@@ -25,6 +40,39 @@ autoloop -c perf.json status --models
 
 每个目标使用独立工作目录，例如 `private/autoloop/perf.json.goal`。首次运行后固定目标与验收命令，换目标请用新配置名和新工作目录。项目需自行保护验收脚本和数据。目标模式无需手工入队，规划和执行沿用下文的角色、模型与 MCP 配置。详见[设计 §20](docs/design.md#20-目标模式)。
 
+### 按任务类型测试，退回后直接复审
+
+以下是新目标的配置片段。把这些字段合入 `init` 生成的配置，保留已有的工作目录、绑定和命令等字段。示例中的脚本由项目提供。
+
+```json
+{
+  "agents": {
+    "reviewer": {"provider": "codex", "sandbox": "read-only"}
+  },
+  "goal": {
+    "objective": "完成交付清单并通过回归",
+    "verify": "bash scripts/check-delivery.sh",
+    "checks": {
+      "service": "go test ./service/...",
+      "docs": "bash scripts/check-docs.sh",
+      "all": "bash scripts/regression.sh"
+    },
+    "task_checks": {"go": "service", "docs": "docs"},
+    "review": {
+      "agent": "reviewer",
+      "snapshot": "git write-tree",
+      "regression": "all",
+      "max_revisions": 3
+    }
+  }
+}
+```
+
+- `task_checks` 可单独使用。规划模型声明任务类型，驱动按映射选检查。未声明、未知类型或与映射冲突的检查会导致整批计划被拒。类型由模型申报，项目仍需用回归脚本覆盖跨语言改动。
+- 启用 `review` 后，专项测试通过才派独立审阅。退回意见直接交给原开发角色，修订后重测、复审。审阅通过才跑回归，随后检查总目标。中间阶段不消耗总目标停滞次数。同一快照首次通过审阅和回归才记额外进展。
+- 快照命令必须输出单个稳定标识。`git write-tree` 只覆盖暂存区，适用于开发角色已暂存改动且检查和审阅针对该版本的项目。未暂存改动、未跟踪文件和外部证据需要项目另行纳入快照。审阅角色请配置只读权限。
+- 专项与回归命令退出 0 表示通过，1 表示需修复，其他退出码和超时按基础设施故障处理。默认最多修订 3 次，耗尽时停在当前任务。驱动不会自动合并或推送。
+
 ## 任务队列模式
 
 自主循环执行插件：负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格起一个全新的 Claude Code 或 Codex CLI 短会话，做完即退。一格是否完成只由该格声明的验证命令判定，模型没有任何入口把一格标成完成。
@@ -34,7 +82,7 @@ autoloop -c perf.json status --models
 ## 设计理念
 
 - **闸门说了算**：一格是否完成只认验证命令退出码。模型可以提议（加格、删 pending 格、改路线文件），永远不能裁决（状态字段驱动器独占，验证命令一经写入不可改）。
-- **短会话防漂移**：一格一个全新 headless 会话，规则+绑定全文每格重读——纪律不随时间衰减；等待后台任务的期间零模型调用。
+- **短会话防漂移**：一格一个全新 headless 会话，角色规则+项目绑定每格重读——纪律不随时间衰减；等待后台任务的期间零模型调用。
 - **两本账分清谁之过**：格子红（验证不过）烧该格重试数，尽则拦停；基础设施故障（会话起不来、状态存盘失败）不烧重试，连续两次停机。模型无能和机器坏了走不同的停机路径。
 - **项目级隔离**：插件用户级安装，任务、状态、二进制副本、日志全部留在各项目目录内，互不影响，不入 git。
 - **极简内核，策略注入**：单一 Go 静态二进制、零第三方依赖；工作流知识不进代码——提示词、纪律册、子 agent 种子全是随插件分发的数据，项目改文件即改行为。
@@ -48,7 +96,7 @@ flowchart TB
     A[取下一格 pending] --> B{admit 放行?}
     B -- 否 --> W[轮询等待<br/>零模型调用] --> A
     B -- 是 --> C[格边界: STOP/热重载/热换检测]
-    C --> D[起全新 agent 短会话<br/>rules+绑定+任务书+journal尾]
+    C --> D[起全新 agent 短会话<br/>角色规则+绑定+任务书]
     D --> E[跑该格 verify 命令]
     E -- 退出码 0 --> F[done: 记账 + notify]
     E -- 非0/超时 --> G[red: 烧一次重试]
@@ -81,12 +129,21 @@ stateDiagram-v2
 
 - 远程仓库：`/plugin marketplace add AssassinQuin/autoloop` → `/plugin install autoloop@autoloop-local`
 - 本地克隆：`/plugin marketplace add <克隆路径>` → `/plugin install autoloop`
-- Windows 机器不需要装 Go：平台二进制以 git blob 随仓库分发（禁 LFS），装好即用
-- 自己编译：`bash scripts/build.sh` 产出 `dist/autoloop/`（插件目录只带宿主二进制；五平台原样产物在仓库根 `dist-bin/`，不入库）
+- 从仓库或插件目录取对应的可执行文件，可以单独复制使用。按下表选择后调用它的完整路径，或在自己的 PATH 目录中命名为 `autoloop`。运行 `autoloop version` 核对版本、平台和实际路径。
+
+| 平台 | 仓库文件 |
+| --- | --- |
+| Apple Silicon | `dist/autoloop/bin/autoloop` |
+| Intel Mac | `dist/autoloop/bin/autoloop-darwin-amd64` |
+| Windows x64 | `dist/autoloop/bin/autoloop.exe` |
+| Linux x64 | `dist/autoloop/bin/autoloop-linux-amd64` |
+| Linux ARM64 | `dist/autoloop/bin/autoloop-linux-arm64` |
+
+开发者在仓库根目录运行 `go run ./scripts/build` 生成发行包，再用 `go run ./scripts/build -check` 核对版本、源码、资源和五个平台的二进制。发布工具使用 Go 和 Git。更新后已运行的进程继续使用旧版，下次启动才切换。
 
 ## Codex CLI 与多角色队列
 
-在 autoloop 仓库根编译 `go build -o bin/autoloop ./src`，保留二进制上一级的 `rules.md` 和 `docs/`。在已登录 Codex CLI 的目标 Git 项目根执行以下命令（将 `autoloop` 换成该二进制的绝对路径）。
+在已登录 Codex CLI 的目标 Git 项目根执行以下命令（将 `autoloop` 换成该二进制的绝对路径）。
 
 ```bash
 autoloop init --provider codex
@@ -111,6 +168,12 @@ autoloop run
 同一队列逐格串行。切换后端只继承墙钟、静默告警时间和历史上下文长度，模型、工具、额外参数独立设置。Codex 默认运行 `codex exec --json --sandbox workspace-write -`，不读取 Claude 的 MCP 白名单或子角色文件。只读审查不能写报告，验收命令仍由驱动器在宿主 shell 运行。只使用可信配置、任务和验证命令。
 
 用 `max_wall_minutes`、`max_attempts` 和 `max_retries` 限制单次时长、总尝试次数和失败重试。旧配置的 `max_cost_usd` 会触发提示并被忽略，升级后不再按金额停机。`validate` 探测各命令版本，不验证账号额度或模型权限。
+
+### Codex 会话传输
+
+如果 Codex 已有名为 `custom` 的自定义提供方，且端点使用 HTTPS，可在 Codex 的 `agent` 或角色配置里设置 `"transport": "https", "transport_provider": "custom"`。驱动只为本次 CLI 调用指定该提供方并关闭 WebSocket，不修改全局配置。
+
+省略或设置 `auto` 时沿用 CLI 设置。`websocket` 允许 WebSocket，连接失败时的降级由 Codex 控制。两种显式传输模式均要求现有自定义提供方 ID，内置 `openai` 不支持该覆盖。`https` 不改写端点地址或 TLS 配置。`validate` 展示请求的策略，实际连通性和延迟需在目标环境测量。
 
 ### 主模型、子助手与重试
 
@@ -194,7 +257,9 @@ autoloop status
 
 ## Claude Code 项目接入（默认 init）
 
-在项目根跑 `autoloop init`——探测本机的 claude/shell/MCP/插件，生成 `private/autoloop/` 下的配置与绑定骨架（探测到的 MCP 直接进 `agent.mcp_allow`，机器有什么挂什么），`rules-coder.md` 代码角色纪律册骨架（单元测试是第一交付物），并按项目栈在 `.claude/agents/` 播种 `autoloop-coder`/`autoloop-reviewer` 最小子 agent——该目录即注册表：增删改 .md 文件就是注册/注销/换能力，生成的文件不设 tools 白名单（可用能力仍受主会话限制），细则归项目改文件。已有配置与文件一律不碰；详细 agent 角色配置由各项目自己填。
+在项目根执行 `autoloop init`，生成配置与项目绑定，默认 Claude 配置使用 `mcp_allow: []`。只为需要的角色列出服务名。选择 Codex 时沿用其本机 MCP 配置。显式传入 `--project-agents` 才会为已识别技术栈的 Claude 项目生成角色模板。已有文件保留。
+
+新会话只读取公共规则和当前职责，审阅不注入历史经验。自定义规则没有角色分段时全文保留。标准 CLI 直接接收参数，`extra_args` 每个元素表示一个参数，无需添加 Shell 引号。项目验收命令仍通过所选 Shell 运行。Windows 原生程序优先，批处理垫片无法表示复杂参数时需改用原生程序。
 
 ## 配置（autoloop.json）
 
@@ -205,7 +270,7 @@ autoloop status
   "workdir": "work",
   "binding": "docs/binding.md",
   "shell": "/bin/bash",
-  "min_window": 5,
+  "min_window": 0,
   "max_attempts": 200,
   "max_retries": 3,
   "verify_timeout_sec": 300,
@@ -236,7 +301,7 @@ autoloop status
 - **verify 闸门墙钟**（`verify_timeout_sec`）：验证命令的硬上限（秒，缺省 300）；超时是格子红，红因记 `verify timeout (limit X)` 与退出码红区分。
 - **agent 角色注册表与模型分层**（`agents`）：内置角色 `worker`（执行缺省）/ `planner`（补格/拆解/复盘缺省）各配一个 `model` 即完成分层——同一后端内，格子 `model` > 验收重试 `retry_model` > 角色 `model` > `agent.model`。让贵的模型动任务结构，便宜的模型干执行。另可按项目自定义任意角色，每个角色是 `agent` 段的稀疏覆盖（模型、轮数、工具、墙钟预算……）外加 `rules_file` 专用纪律册；格子用 `queue add --agent <角色>` 指定。例：`coder` 配强模型全工具、`docs` 配中档模型+文风纪律册、`infra` 配低轮数。未知角色发车前当场拒。
 - **拆解格**：`queue add --decompose` 给大任务打标记——轮到执行前驱动器先派拆解会话，把大格拆成带各自验证命令的子格（`<原id>-pN`），「不值得拆」也是合法结论。每格至多拆一次。
-- **运行中热改**：autoloop.json 的运行参数键（verify 上限/复盘节奏/通知/agents/mcp_allow/subagent_mcp）格边界热重载，免停改配；`autoloop version`、run 启动日志、每格提示词三处自报二进制的版本与 commit——排障以运行二进制自报为准。运行中二进制文件被换（重新构建/更新插件），格边界播报一次，停机后下次 run 生效。
+- **普通队列运行中热改**：autoloop.json 的运行参数键（verify 上限/复盘节奏/通知/agents/mcp_allow/subagent_mcp）格边界热重载，免停改配；`autoloop version`、run 启动日志、每格提示词三处自报二进制的版本与 commit——排障以运行二进制自报为准。运行中二进制文件被换（重新构建/更新插件），格边界播报一次，停机后下次 run 生效。
 
 ## 故障处理
 

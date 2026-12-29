@@ -3,11 +3,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 )
 
-// driverVersion / driverHash 由 build.sh 从 plugin.json 与 git commit 注入；
+// driverVersion / driverHash 由 Go 发布工具从 plugin.json 与 git commit 注入；
 // go build 直编时为 dev / none——版本分析以运行二进制自报为准，不凭路径猜。
 var (
 	driverVersion = "dev"
@@ -52,8 +55,18 @@ func main() {
 		err = cmdStatus(args[1:])
 	case "stop":
 		err = cmdStop(args[1:])
-	case "version":
+	case "version", "--version":
 		fmt.Printf("autoloop %s (commit %s)\n", driverVersion, driverHash)
+		fmt.Printf("platform %s/%s\n", runtime.GOOS, runtime.GOARCH)
+		if exe, e := os.Executable(); e == nil {
+			fmt.Println(exe)
+			if data, e := os.ReadFile(filepath.Join(filepath.Dir(exe), "..", ".claude-plugin", "plugin.json")); e == nil {
+				var plugin struct{ Name, Version string }
+				if json.Unmarshal(data, &plugin) == nil && plugin.Name == "autoloop" && plugin.Version != driverVersion {
+					err = fmt.Errorf("plugin version %s differs from driver %s", plugin.Version, driverVersion)
+				}
+			}
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", args[0])
 		usage()

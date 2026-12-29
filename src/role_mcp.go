@@ -61,13 +61,9 @@ type codexServer struct {
 	} `json:"transport"`
 }
 
-func codexInventory(ctx context.Context, cfg Config, command string) (map[string]string, error) {
-	shell, err := ResolveShell(cfg.Shell)
-	if err != nil {
-		return nil, err
-	}
+func codexInventory(ctx context.Context, cfg Config, command string, options ...string) (map[string]string, error) {
 	var stdout strings.Builder
-	_, code, timeout, err := RunViaShellStreamCtx(ctx, shell, command+" mcp list --json", cfg.Root, envSlice(cfg.Env), nil, 15*time.Second, func(line string) { stdout.WriteString(line); stdout.WriteByte('\n') })
+	_, code, timeout, err := runCLI(ctx, cfg.Shell, command, append(options, "mcp", "list", "--json"), cfg.Root, envSlice(cfg.Env), nil, 15*time.Second, func(line string) { stdout.WriteString(line); stdout.WriteByte('\n') })
 	if err != nil || timeout || code != 0 {
 		return nil, fmt.Errorf("codex mcp list failed (exit=%d, timeout=%t)", code, timeout)
 	}
@@ -88,18 +84,18 @@ func codexInventory(ctx context.Context, cfg Config, command string) (map[string
 }
 
 // Codex 原生子助手共享父会话权限。仅在独立格发车时缩小集合，复查名单完全匹配才执行。
-func codexMCPFlags(ctx context.Context, cfg Config, a AgentCfg) (string, error) {
+func codexMCPFlags(ctx context.Context, cfg Config, a AgentCfg) ([]string, error) {
 	if err := validateMCPPolicy(a); err != nil {
-		return "", err
+		return nil, err
 	}
 	exe := strings.TrimSuffix(a.Cmd, " exec")
 	active, err := codexInventory(ctx, cfg, exe)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, name := range a.MCPAllow {
 		if _, ok := active[name]; !ok {
-			return "", fmt.Errorf("mcp_allow: Codex server %q missing or disabled", name)
+			return nil, fmt.Errorf("mcp_allow: Codex server %q missing or disabled", name)
 		}
 	}
 	var flags []string
@@ -116,22 +112,25 @@ func codexMCPFlags(ctx context.Context, cfg Config, a AgentCfg) (string, error) 
 		if transport == "stdio" {
 			override = "mcp_servers." + key + `={command="disabled",enabled=false}`
 		}
-		flags = append(flags, " -c "+quoteIfNeeded(override))
+		flags = append(flags, override)
 	}
 	sort.Strings(flags)
-	options := strings.Join(flags, "")
-	if options != "" {
-		active, err = codexInventory(ctx, cfg, exe+options)
+	var options []string
+	for _, f := range flags {
+		options = append(options, "-c", f)
+	}
+	if len(options) > 0 {
+		active, err = codexInventory(ctx, cfg, exe, options...)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		for _, name := range a.MCPAllow {
 			if _, ok := active[name]; !ok {
-				return "", fmt.Errorf("mcp_allow: Codex lost required server %q after filtering", name)
+				return nil, fmt.Errorf("mcp_allow: Codex lost required server %q after filtering", name)
 			}
 		}
 		if len(active) != len(a.MCPAllow) {
-			return "", fmt.Errorf("mcp_allow: Codex did not apply MCP exclusions")
+			return nil, fmt.Errorf("mcp_allow: Codex did not apply MCP exclusions")
 		}
 	}
 	return options, nil

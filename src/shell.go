@@ -1,6 +1,5 @@
-// shell 收敛：所有命令串都经这一个出口执行。
-// 命令串作为单个参数交给 shell（exec.Command(shell, "-c", command)）——
-// 不经 PowerShell 包装、不吃逐参数拼装。
+// 项目命令走指定 shell，CLI 参数按原值传给进程。
+// cmd.exe 经 /d /s /c，兼容 POSIX 的 shell 经 -c。
 package main
 
 import (
@@ -48,7 +47,7 @@ func RunViaShellCtx(ctx context.Context, shell, command, dir string, env []strin
 
 // runShellCommon 是 shell 执行的唯一主体：进程组启动、超时/取消整组杀、合并输出。
 func runShellCommon(ctx context.Context, shell, command, dir string, env []string, stdin []byte, timeout time.Duration) ([]byte, int, bool, error) {
-	c := exec.Command(shell, "-c", command)
+	c := shellCommand(shell, command)
 	c.Dir = dir
 	if len(env) > 0 {
 		c.Env = append(os.Environ(), env...)
@@ -118,7 +117,10 @@ func RunViaShellStdinCtx(ctx context.Context, shell, command, dir string, env []
 // 供驱动器把格内活动流式写 live log），超时/取消/整组杀与合并输出的语义同 runShellCommon。
 // stderr 不进回调（只进合并输出）。onLine 在 exec 的 stdout 拷贝 goroutine 里单线程调用。
 func RunViaShellStreamCtx(ctx context.Context, shell, command, dir string, env []string, stdin []byte, timeout time.Duration, onLine func(string)) ([]byte, int, bool, error) {
-	c := exec.Command(shell, "-c", command)
+	return streamProcess(ctx, shellCommand(shell, command), dir, env, stdin, timeout, onLine)
+}
+
+func streamProcess(ctx context.Context, c *exec.Cmd, dir string, env []string, stdin []byte, timeout time.Duration, onLine func(string)) ([]byte, int, bool, error) {
 	c.Dir = dir
 	if len(env) > 0 {
 		c.Env = append(os.Environ(), env...)
