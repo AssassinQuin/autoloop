@@ -1,5 +1,5 @@
 .superpowers/
-bin/
+/bin/
 dist-bin/
 src/wd/
 workdir/
