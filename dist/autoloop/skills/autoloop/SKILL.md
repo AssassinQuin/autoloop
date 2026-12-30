@@ -19,6 +19,8 @@ description: 仅在用户明确点名要求使用 AutoLoop 执行或续跑任务
 
 **先检查布局**。首次使用已有项目时，若发现根目录 autoloop*.json、旧 private/autoloop*、workdir、旧绑定或脚本，先按项目授权迁移。核实无活动驱动与运行锁，在每个工作树独立创建 .autoloop/ 并确认 Git 忽略，将配置放 config/、角色放 agents/、绑定放 rules/、运行目录放 state/。核对实际用途，保留无关数据。原样保留队列、日志、STOP、预算与未提交改动，更新 workdir、绑定、命令与脚本引用。所有相对路径以项目根为准。核验 git 状态、validate、status，未经恢复授权不得运行。禁止旧路径回退、重置队列或用 init 跳过迁移。
 
+**进度汇报**。按当前配置 progress 展示当前任务和执行概述、最近结果与原因、接下来可执行的任务，默认前后各 5 条。以 status 或对应票据的快照为准，未规划的任务不虚构。只修改 progress 或 report_minutes 可热加载，不重启运行。标题会随微信摘要发送，避免在标题中写敏感信息。
+
 **个人微信可选**。仅按用户要求配置 wxbot 或 PushPlus。ClawBot 用 wx login 配对，wx listen 单独监听，项目配置 wxbot 实例名。收到 AUTOLOOP_WX_LISTENER_WARNING 时，主对话用 wx status 核实并明确告知用户，由主对话决定是否在可见终端打开共享监听。不得默认后台启动或重启项目。只允许绑定人私聊查列表、查状态、按运行编号请求停止。使用 PushPlus 时，引导用户自行保存 token 到用户主目录的 .autoloop/pushplus/me.token，不在对话中索取密钥。各实例指定不同的实例名，核对账号别名、群组成员范围和第三方可见字段。notify-test 只预览，获得发送授权后才能加 --send。accepted 仅表示平台受理，partial 或 failed 时告知用户并查 notify-fail。测试发送覆盖所有已配置的微信目标。微信消息不能批准续跑、改目标或执行任意命令。
 
 **默认后台启动，主对话不驻留**。完成审批和 validate 后，目标和队列模式默认执行 `autoloop run --supervised --background`，目标参数放最后。启动器最多检查两秒。读取一次返回结果，报告配置、状态、AUTOLOOP_BACKGROUND 票据、PID、日志路径和回传方式，然后立即结束本轮或继续其他工作。启动检查中也直接交接。禁止为了等 AutoLoop 持续占用主对话、循环轮询、反复 wait 或启动第二个驱动器。启动器返回 0 不代表任务完成。
