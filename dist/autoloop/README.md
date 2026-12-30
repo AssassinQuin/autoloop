@@ -13,7 +13,7 @@ autoloop run "完成登录模块并通过集成测试"
 autoloop status
 ```
 
-默认后端是 Claude Code。首次运行把目标保存到独立工作目录，之后用 `autoloop run` 续跑。若已达标，直接读取报告，无需再调用模型。一个工作目录绑定一个目标，换目标用新的配置名，如 `autoloop -c next.json init --verify '...'`。验收脚本需要覆盖目标功能，已有测试全绿时驱动会直接结束。
+默认后端是 Claude Code。首次运行把目标保存到独立工作目录，之后用 `autoloop run` 续跑。若已达标，直接读取报告，无需再调用模型。一个工作目录绑定一个目标，换目标用新的配置名，如 `autoloop -c .autoloop/config/next.json init --verify '...'`。验收脚本需要覆盖目标功能，已有测试全绿时驱动会直接结束。
 
 需要手工排队时只运行 `autoloop init`，然后使用 `queue add` 和 `run`。默认排空即停，显式设置 `min_window` 为 2 以上才自动补格。旧配置保留已写入的窗口值，设为 0 可关闭。
 
@@ -22,12 +22,12 @@ autoloop status
 例如，项目已有脚本 `scripts/check-p95.sh`，能测延迟并跑回归测试。在项目根目录运行以下命令，首次运行前核对生成的项目绑定和验收脚本。
 
 ```sh
-autoloop -c perf.json init --provider codex \
+autoloop -c .autoloop/config/perf.json init --provider codex \
   --goal '将接口 P95 降到 200 ms 以内，保持回归测试通过' \
   --verify 'bash scripts/check-p95.sh' --direction min
-autoloop -c perf.json validate
-autoloop -c perf.json run
-autoloop -c perf.json status --models
+autoloop -c .autoloop/config/perf.json validate
+autoloop -c .autoloop/config/perf.json run
+autoloop -c .autoloop/config/perf.json status --models
 ```
 
 脚本由项目提供。**退出码决定是否达标**，0 表示达标，1 表示仍需改进，其他退出码或超时表示验收异常。指定 `--direction min` 或 `max` 时，每次验收都要单独输出一行如 `SCORE=245` 的有限数值。指标只用于比较进展。
@@ -38,7 +38,7 @@ autoloop -c perf.json status --models
 
 没有连续指标时省略 `--direction`。可在 JSON 的 `goal` 对象内配置 `"checks": {"unit": "go test ./...", "final": "bash scripts/check-p95.sh"}`。阶段检查通过后仍会跑最终验收。无指标时，每条首次通过的独立阶段检查命令算一次进展，按批次重新规划。默认只有最终验收，每次未达标都计一次停滞。
 
-每个目标使用独立工作目录，例如 `private/autoloop/perf.json.goal`。首次运行后固定目标与验收命令，换目标请用新配置名和新工作目录。项目需自行保护验收脚本和数据。目标模式无需手工入队，规划和执行沿用下文的角色、模型与 MCP 配置。详见[设计 §20](docs/design.md#20-目标模式)。
+每个目标使用独立工作目录，例如 `.autoloop/state/perf.json.goal`。首次运行后固定目标与验收命令，换目标请用新配置名和新工作目录。项目需自行保护验收脚本和数据。目标模式无需手工入队，规划和执行沿用下文的角色、模型与 MCP 配置。详见[设计 §20](docs/design.md#20-目标模式)。
 
 ### 按任务类型测试，退回后直接复审
 
@@ -147,7 +147,7 @@ stateDiagram-v2
 
 ```bash
 autoloop init --provider codex
-# 填写 private/autoloop/binding.md，明确任务来源、验收标准和停止条件
+# 填写 .autoloop/state/binding.md，明确任务来源、验收标准和停止条件
 autoloop validate
 autoloop queue add --kind agent --agent worker --title "补测试" --brief "给配置解析补边界测试" --verify "go test ./..." tests-1
 autoloop run
@@ -257,24 +257,26 @@ autoloop status
 
 ## Claude Code 项目接入（默认 init）
 
-在项目根执行 `autoloop init`，生成配置与项目绑定，默认 Claude 配置使用 `mcp_allow: []`。只为需要的角色列出服务名。选择 Codex 时沿用其本机 MCP 配置。显式传入 `--project-agents` 才会为已识别技术栈的 Claude 项目生成角色模板。已有文件保留。
+在项目根执行 `autoloop init`，生成配置与项目绑定，默认 Claude 配置使用 `mcp_allow: []`。只为需要的角色列出服务名。选择 Codex 时沿用其本机 MCP 配置。显式传入 `--project-agents` 才会为已识别技术栈的 Claude 项目在 `.autoloop/agents/` 生成供项目装配的角色模板。已有文件保留。
 
 新会话只读取公共规则和当前职责，审阅不注入历史经验。自定义规则没有角色分段时全文保留。标准 CLI 直接接收参数，`extra_args` 每个元素表示一个参数，无需添加 Shell 引号。项目验收命令仍通过所选 Shell 运行。Windows 原生程序优先，批处理垫片无法表示复杂参数时需改用原生程序。
 
 ## 配置（autoloop.json）
 
-每个项目写一份 `autoloop.json`（workdir、绑定文件、shell、模型调用参数、机器守护、上限）。状态与日志都在 `workdir` 下：`queue.json` 队列、`journal.jsonl` 流水、`logs/` 每次尝试一个日志、`RUN.lock` 锁、`STOP` 停止请求。相对路径以配置文件所在目录为基准；`autoloop validate` 一条命令核完配置、shell、agent 命令、workdir、绑定文件。
+旧项目首次使用时由模型先迁移。确认无运行锁或活动驱动，按工作树搬迁配置、绑定和状态，原样保留 STOP、队列、日志与预算，更新所有路径和脚本。用 validate 和 status 核对后等待启动授权。禁止用 init 另建队列绕过旧状态。
+
+默认读取 `.autoloop/config/autoloop.json`，显式 `-c` 也只接受 `.autoloop/config/*.json`。新项目初始化时写入 `.autoloop/.gitignore` 忽略整个目录。配置包含 workdir、绑定文件、shell、模型调用参数、机器守护、上限。状态与日志都在 `workdir` 下：`queue.json` 队列、`journal.jsonl` 流水、`logs/` 每次尝试一个日志、`RUN.lock` 锁、`STOP` 停止请求。位于 `.autoloop/config/` 的配置以项目根解析相对路径并执行命令；`autoloop validate` 一条命令核完配置、shell、agent 命令、workdir、绑定文件。
 
 ```json
 {
-  "workdir": "work",
-  "binding": "docs/binding.md",
+  "workdir": ".autoloop/state",
+  "binding": ".autoloop/state/binding.md",
   "shell": "/bin/bash",
   "min_window": 0,
   "max_attempts": 200,
   "max_retries": 3,
   "verify_timeout_sec": 300,
-  "lessons_file": "work/lessons.md",
+  "lessons_file": ".autoloop/state/lessons.md",
   "agent": {
     "cmd": "claude",
     "permission_mode": "auto",
