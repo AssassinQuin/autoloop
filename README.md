@@ -42,9 +42,42 @@ autoloop status
 
 多个项目可以共享一个微信接收账号，也可以把一个项目分别发给不同账号和订阅群组。消息通过 [PushPlus 发送接口](https://www.pushplus.plus/doc/guide/api.html) 进入个人微信的公众号。接收者和 PushPlus 都能看到摘要。此功能默认关闭，无需在电脑上登录微信。
 
-1. 在 [PushPlus](https://www.pushplus.plus/) 绑定个人微信并取得发送 token。将 token 单独存入当前用户主目录下的 `.autoloop/pushplus/me.token`，使用 UTF-8 无 BOM 纯文本，文件只含一行密钥。Windows 上对应 `%USERPROFILE%\.autoloop\pushplus\me.token`。限制为当前用户可读，macOS 和 Linux 可设文件权限为 600。不要放进项目、聊天、命令参数或日志。
-2. 新项目可用 `autoloop init --pushplus hachat-go`，会选用别名 `me`，报告间隔为 60 分钟。已有项目直接合并下方字段到本地配置，保留现有任务。若只需要微信，在核实用途后可将原 Windows 通知命令 `notify` 设为空字符串。
-3. 运行 `autoloop notify-test` 本地预览，核实目标后用 `autoloop notify-test --send` 向所有列出的目标发送一次真实测试。两者都不会运行任务或调用原 notify 命令。检查微信是否收到，再按项目约定 review、确认、validate 和启动。自定义配置在子命令前加 `-c .autoloop/config/文件名.json`。
+### 1. 先确认微信收得到
+
+用接收通知的微信扫码登录 [PushPlus 官网](https://www.pushplus.plus/)，按页面提示关注 **pushplus 推送加** 公众号。在「发送消息 → 一对一消息 → 试一试」发送一条不含项目信息的测试。打开微信里的公众号会话核对。网页提示成功只表示已受理，详见[一对一消息说明](https://www.pushplus.plus/doc/function/one.html)。
+
+进入 [PushPlus 个人中心](https://www.pushplus.plus/uc.html)，找到「新增消息token」，建议新建一个名为 AutoLoop 的消息 token。复制它的值。密钥只在本地保存，不要发到聊天、写进项目配置或粘贴到命令参数。
+
+### 2. 在运行 AutoLoop 的电脑上保存密钥
+
+使用启动驱动器的系统账号。下列命令打开本地文件，在编辑器中只粘贴一行 token，无引号、无前缀，以 UTF-8 无 BOM 纯文本保存。已有密钥时先核对，其他项目也可能在使用它。
+
+**Windows PowerShell**
+
+```powershell
+$dir = Join-Path $HOME '.autoloop\pushplus'
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+notepad.exe (Join-Path $dir 'me.token')
+```
+
+若记事本提示创建文件，确认创建。另存时文件类型选「所有文件」，检查文件名是 `me.token`，不要多出 `.txt`。文件权限只给当前用户。
+
+**macOS / Linux**
+
+```sh
+mkdir -p "$HOME/.autoloop/pushplus"
+touch "$HOME/.autoloop/pushplus/me.token"
+chmod 600 "$HOME/.autoloop/pushplus/me.token"
+nano "$HOME/.autoloop/pushplus/me.token"
+```
+
+在 nano 中按 Ctrl+O、回车保存，Ctrl+X 退出。
+
+### 3. 指定接收账号
+
+在要接收通知的项目根目录操作。先运行 `autoloop version`，选择 1.0.1 或更新版本。找不到命令时，按[平台表](#安装)使用可执行文件的完整路径。Windows PowerShell 可用 `& 'C:\实际路径\autoloop.exe' version`。后续命令也使用相同路径。
+
+已有项目把以下字段合并到正在使用的 `.autoloop/config/autoloop.json` 顶层。使用 `-c` 时改对应的 JSON。保留其余配置，同名字段只留一份。将 hachat-go 改成能辨认的项目名，me 对应上面的 me.token。新项目可直接用 `autoloop init --pushplus hachat-go` 生成相同设置。
 
 ```json
 {
@@ -55,6 +88,26 @@ autoloop status
   "report_minutes": 60
 }
 ```
+
+### 4. 预览和验证
+
+```sh
+autoloop notify-test
+# 核对实例和收件目标后，下面一条才会真实发送
+autoloop notify-test --send
+```
+
+两条命令都不会启动任务或调用原 notify 命令。自定义配置示例为 `autoloop -c .autoloop/config/perf.json notify-test --send`。在微信的公众号会话中看到「AutoLoop · hachat-go · 通知测试」才算验证成功。正式运行前重新 review、确认并 validate。运行中的任务不会自动采用新增的接收配置。
+
+| 情况 | 排查方法 |
+| --- | --- |
+| 未识别 notify-test | 核对 version 打印的版本和实际程序路径，检查宿主插件缓存 |
+| 未配置 pushplus | 核对项目目录、实际使用的 -c 配置和 JSON 层级 |
+| 密钥不可读或平台拒绝 | 核对启动账号、文件名、编码、token 是否过期和平台额度 |
+| 已受理但微信未收到 | 先试官网一对一消息，再检查公众号关注状态和 PushPlus 最终发送记录 |
+| 微信和桌面同时弹窗 | 微信与 notify 可以并用。确认原 notify 只用于桌面提醒后，按需把它设为 ""。宿主自己的系统通知另行设置 |
+
+### 多项目与通知范围
 
 - **多个实例共用一个微信**。分别设置 `hachat-go`、`solostone` 等不同的 instance，均用 `["me"]`。分布在多台机器上时需分别配置本地密钥。每次运行另有随机运行编号，便于对照本地驱动日志。
 - **一个实例发往多个目标**。例如 `["me", "backup", "me:ops"]` 会分别使用 me.token、backup.token 和 me.token 对应的 [PushPlus 群组](https://www.pushplus.plus/doc/function/more.html) ops。群组成员都可见，只有明确授权后才添加。实例名、账号别名、群组编码限 1 到 48 个英文字母、数字、短横线或下划线。别名和任务编号中不要写秘密。
