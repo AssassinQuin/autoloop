@@ -64,7 +64,7 @@ func pushToken(alias string) (string, error) {
 	return token, nil
 }
 
-func (r *runner) pushMessage(ev NotifyEvent) (string, string) {
+func (r *runner) notificationText(ev NotifyEvent, instance string) (string, string) {
 	label := map[string]string{"test": "通知测试", "started": "已启动", "report": "进度报告", "queue-done": "队列已完成", "goal-done": "目标已达标", "stopped": "已停止"}[ev.Event]
 	if label == "" {
 		return "", ""
@@ -72,7 +72,7 @@ func (r *runner) pushMessage(ev NotifyEvent) (string, string) {
 	if ev.DecisionRequired {
 		label = "待裁决"
 	}
-	title := "AutoLoop · " + r.cfg.PushPlus.Instance + " · " + label
+	title := "AutoLoop · " + instance + " · " + label
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n运行编号 %s\n", title, r.runID)
 	if ev.Event == "test" {
@@ -174,7 +174,7 @@ func (r *runner) sendPushPlus(ev NotifyEvent) string {
 	if p == nil {
 		return "unconfigured"
 	}
-	title, content := r.pushMessage(ev)
+	title, content := r.notificationText(ev, p.Instance)
 	if title == "" {
 		return "filtered"
 	}
@@ -201,8 +201,8 @@ func (r *runner) sendPushPlus(ev NotifyEvent) string {
 	return "accepted"
 }
 
-func (r *runner) startPushPlus() error {
-	if r.cfg.PushPlus == nil {
+func (r *runner) startMobile() error {
+	if r.cfg.PushPlus == nil && r.cfg.WXBot == "" {
 		return nil
 	}
 	var id [8]byte
@@ -210,16 +210,24 @@ func (r *runner) startPushPlus() error {
 		return err
 	}
 	r.runID = fmt.Sprintf("%x", id)
-	r.logf("%s · 运行编号 %s", r.cfg.PushPlus.summary(), r.runID)
+	if r.cfg.WXBot != "" {
+		if err := r.registerWX(); err != nil {
+			return err
+		}
+		r.logf("微信 ClawBot %s · 运行编号 %s", r.cfg.WXBot, r.runID)
+	}
+	if r.cfg.PushPlus != nil {
+		r.logf("%s · 运行编号 %s", r.cfg.PushPlus.summary(), r.runID)
+	}
 	if r.queue.Goal == nil || !r.queue.Goal.Achieved {
-		r.sendPushPlus(NotifyEvent{Event: "started"})
+		r.mobileNotify(NotifyEvent{Event: "started"})
 	}
 	return nil
 }
 
 func cmdNotifyTest(args []string) error {
 	fs := newFlagSet("notify-test")
-	send := fs.Bool("send", false, "向所有已配置 PushPlus 目标发送测试消息")
+	send := fs.Bool("send", false, "向所有已配置的微信目标发送测试消息")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -230,20 +238,34 @@ func cmdNotifyTest(args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.PushPlus == nil {
-		return fmt.Errorf("未配置 pushplus")
+	if cfg.PushPlus == nil && cfg.WXBot == "" {
+		return fmt.Errorf("未配置 wxbot 或 pushplus")
 	}
-	fmt.Println(cfg.PushPlus.summary())
+	if cfg.WXBot != "" {
+		fmt.Println("微信 ClawBot", cfg.WXBot)
+	}
+	if cfg.PushPlus != nil {
+		fmt.Println(cfg.PushPlus.summary())
+	}
 	r := runner{cfg: cfg, workdir: cfg.Workdir, runID: "preview", queue: &Queue{}, logf: func(f string, args ...any) { fmt.Printf(f+"\n", args...) }}
 	ev := NotifyEvent{Event: "test"}
 	if !*send {
-		_, content := r.pushMessage(ev)
-		fmt.Println(content, "仅本地预览，未发送。")
+		names := []string{cfg.WXBot}
+		if cfg.PushPlus != nil {
+			names = append(names, cfg.PushPlus.Instance)
+		}
+		for _, name := range names {
+			if name != "" {
+				_, content := r.notificationText(ev, name)
+				fmt.Println(content, "仅本地预览，未发送。")
+			}
+		}
 		return nil
 	}
 	r.runID = "test"
-	if status := r.sendPushPlus(ev); status != "accepted" {
+	if status := r.mobileNotify(ev); status != "accepted" {
 		return fmt.Errorf("测试通知未全部受理：%s", status)
 	}
+	fmt.Println("测试消息已受理，请在微信核对实际送达。")
 	return nil
 }

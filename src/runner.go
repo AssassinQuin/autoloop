@@ -16,6 +16,8 @@ import (
 // runner 持有一轮 run 的全部状态。queue 之外的字段不入盘（重启归零是可接受的口径：
 // 连续 infra 计数跨重启清零意味着重启本身就证明了进程断过一次）。
 type runner struct {
+	wxRunDir         string
+	wxStarted        int64
 	runID            string
 	pushTransport    http.RoundTripper
 	supervised       bool
@@ -194,6 +196,11 @@ func (r *runner) budgetExceeded() string {
 
 // stopFilePresent 负责人请求停止。
 func (r *runner) stopFilePresent() string {
+	if r.wxRunDir != "" {
+		if _, err := os.Stat(filepath.Join(r.wxRunDir, "STOP")); err == nil {
+			return "stop-file"
+		}
+	}
 	if _, err := os.Stat(filepath.Join(r.workdir, "STOP")); err == nil {
 		return "stop-file"
 	}
@@ -679,6 +686,15 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 		}
 		return nil
 	}
+	if cfg.WXBot != "" {
+		dir, err := wxDir()
+		if err != nil {
+			return err
+		}
+		if _, err := wxLoad(dir); err != nil {
+			return err
+		}
+	}
 	if objective != "" && !queue.Goal.FromCLI {
 		queue.Goal.FromCLI = true
 		if err := r.saveQueue(queuePath); err != nil {
@@ -700,7 +716,8 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 	if err := os.Remove(filepath.Join(cfg.Workdir, "NEEDS-ATTENTION.md")); err == nil {
 		r.logf("清除旧 NEEDS-ATTENTION.md")
 	}
-	if err := r.startPushPlus(); err != nil {
+	defer r.unregisterWX()
+	if err := r.startMobile(); err != nil {
 		return err
 	}
 	prepared := false
@@ -719,7 +736,7 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 		}
 		if r.cfg.Goal == nil && r.cfg.MinWindow == 0 && len(r.queue.Cells) > 0 && r.queue.Next() == nil && r.queue.BlockedHead() == "" && r.queue.LiveCount() == 0 {
 			r.logf("队列已完成")
-			r.sendPushPlus(NotifyEvent{Event: "queue-done"})
+			r.mobileNotify(NotifyEvent{Event: "queue-done"})
 			return nil
 		}
 		if reason := r.budgetExceeded(); reason != "" && r.cfg.Goal == nil {
@@ -811,6 +828,11 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 			err := fmt.Errorf("task %s requires a concrete command or brief and a verify command", cell.ID)
 			r.stopWithEvidence("standards", err.Error(), cell, "")
 			return err
+		}
+		// 准入等待和目标基线检查期间也可能收到停止请求。
+		if reason := r.stopFilePresent(); reason != "" {
+			r.needsAttention(reason, "负责人请求停止，未启动下一项任务")
+			return nil
 		}
 		cell.Status = "running"
 		r.queue.Attempts++
@@ -938,6 +960,9 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 func (r *runner) saveQueue(path string) error {
 	if err := r.queue.Save(path); err != nil {
 		return fmt.Errorf("queue save: %w", err)
+	}
+	if err := r.wxSnapshot(); err != nil {
+		r.notifyFail("", "微信进度更新失败："+err.Error())
 	}
 	return nil
 }

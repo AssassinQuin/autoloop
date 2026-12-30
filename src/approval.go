@@ -140,6 +140,9 @@ func cmdApproval(action string, args []string) error {
 	if cfg.Admit != nil {
 		fmt.Printf("机器准入 %s\n", cfg.Admit.Cmd)
 	}
+	if cfg.WXBot != "" {
+		fmt.Printf("微信 ClawBot · %s · 绑定人可查询进度和按运行编号请求停止。仅主对话可裁决续跑。定期报告 %d 分钟（0 关闭）。\n", cfg.WXBot, cfg.ReportMinutes)
+	}
 	if cfg.PushPlus != nil {
 		fmt.Printf("%s · 定期报告间隔 %d 分钟（0 关闭） · 通过第三方发送任务编号、进度、停止原因和裁决提示。请核对接收方。\n", cfg.PushPlus.summary(), cfg.ReportMinutes)
 	}

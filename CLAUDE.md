@@ -42,7 +42,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **主对话裁决**。插件使用 `run --supervised` 并保持结果通道。退出 3 或收到 `AUTOLOOP_DECISION_REQUIRED` 时由发起对话核实和裁决，不自动续跑。普通 run 保持历史退出码。见设计 §16。
 
-**通知（§16）**。自定义命令接收完整 JSON。个人微信 PushPlus 只允许结构化摘要。变更接收方须重新确认，测试用模拟 HTTP，未获授权不执行 notify-test --send。通知异常写 notify-fail，保留主对话裁决。
+**通知（§16）**。自定义命令接收完整 JSON。ClawBot 和 PushPlus 只发送结构化摘要。ClawBot 私聊限绑定人查列表、查状态、按运行编号请求停止。变更接收方须重新确认，测试用模拟 HTTP，未获授权不执行 notify-test --send。通知异常写 notify-fail，保留主对话裁决。
 
 格边界核对已确认的配置和规范，变更后暂停等待新确认。报告频率可热改。
 

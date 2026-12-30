@@ -28,6 +28,7 @@ var agentTemplateDir = func(selfExe string) string {
 
 func cmdInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	wx := fs.String("wxbot", "", "微信 ClawBot 实例名")
 	pushInstance := fs.String("pushplus", "", "个人微信通知实例名，默认账号别名 me")
 	preferences := fs.String("preferences", "", "项目偏好及来源摘要（不含敏感信息）")
 	objective := fs.String("goal", "", "目标模式的固定目标")
@@ -42,7 +43,7 @@ func cmdInit(args []string) error {
 		return fmt.Errorf("--project-agents requires claude")
 	}
 	if fs.NArg() != 0 || (*provider != "claude" && *provider != "codex") {
-		return fmt.Errorf("usage: init [--pushplus instance] [--preferences text] [--provider claude|codex] [--project-agents] [--verify command] [--goal objective [--direction min|max]]")
+		return fmt.Errorf("usage: init [--wxbot instance] [--pushplus instance] [--preferences text] [--provider claude|codex] [--project-agents] [--verify command] [--goal objective [--direction min|max]]")
 	}
 	var goal *GoalConfig
 	if *verify != "" && strings.TrimSpace(*verify) == "" {
@@ -83,6 +84,7 @@ func cmdInit(args []string) error {
 
 	// —— 生成配置骨架（键序稳定：用结构体不用 map）——
 	cfg := struct {
+		WXBot          string            `json:"wxbot,omitempty"`
 		ReportMinutes  int               `json:"report_minutes,omitempty"`
 		PushPlus       *PushPlusConfig   `json:"pushplus,omitempty"`
 		Goal           *GoalConfig       `json:"goal,omitempty"`
@@ -99,6 +101,12 @@ func cmdInit(args []string) error {
 	cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state"))
 	if name := filepath.Base(cfgAbs); name != filepath.Base(localConfig) {
 		cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state", name))
+	}
+	if *wx != "" {
+		if !pushName.MatchString(*wx) {
+			return fmt.Errorf("wxbot 实例名无效")
+		}
+		cfg.WXBot = *wx
 	}
 	if *pushInstance != "" {
 		cfg.ReportMinutes = 60

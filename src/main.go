@@ -1,5 +1,5 @@
 // autoloop 驱动器入口：子命令分发与全局 -c 配置旗标。
-// 子命令集：init | review | confirm | validate | preflight | queue | run | status | stop | notify-test | version。
+// 子命令集：init | review | confirm | validate | preflight | queue | run | status | stop | wx | notify-test | version。
 package main
 
 import (
@@ -57,6 +57,8 @@ func main() {
 		err = cmdStatus(args[1:])
 	case "stop":
 		err = cmdStop(args[1:])
+	case "wx":
+		err = cmdWX(args[1:])
 	case "notify-test":
 		err = cmdNotifyTest(args[1:])
 	case "version", "--version":
@@ -86,5 +88,5 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: autoloop [-c <config>] init|review|confirm|validate|preflight|queue|run|status|stop|notify-test|version")
+	fmt.Fprintln(os.Stderr, "usage: autoloop [-c <config>] init|review|confirm|validate|preflight|queue|run|status|stop|wx|notify-test|version")
 }

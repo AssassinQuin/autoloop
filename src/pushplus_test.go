@@ -127,7 +127,7 @@ func TestPushPlusDelivery(t *testing.T) {
 		calls++
 		return &http.Response{StatusCode: code, Header: http.Header{"Location": []string{"https://example.com"}}, Body: io.NopCloser(strings.NewReader(reply))}, nil
 	})
-	if err := r.startPushPlus(); err != nil || len(r.runID) != 16 || calls != 1 {
+	if err := r.startMobile(); err != nil || len(r.runID) != 16 || calls != 1 {
 		t.Fatal(err, calls)
 	}
 	for _, kind := range []string{"goal-done", "queue-done", "report", "stopped"} {

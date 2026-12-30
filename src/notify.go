@@ -40,7 +40,7 @@ type NotifyEvent struct {
 
 // 两个出口独立执行，部分失败须明确告知主对话。
 func (r *runner) sendNotify(ev NotifyEvent) string {
-	push := r.sendPushPlus(ev)
+	push := r.mobileNotify(ev)
 	if r.cfg.Notify == "" {
 		return push
 	}
@@ -154,7 +154,10 @@ func (r *runner) stopWithEvidence(reason, detail string, cell *Cell, logPath str
 		fmt.Fprintf(os.Stderr, "无法保存裁决现场：%v\n", err)
 		ev.AttentionPath = ""
 	}
-	if r.cfg.PushPlus != nil {
+	if r.cfg.WXBot != "" {
+		ev.Instance = r.cfg.WXBot
+		ev.RunID = r.runID
+	} else if r.cfg.PushPlus != nil {
 		ev.Instance = r.cfg.PushPlus.Instance
 		ev.RunID = r.runID
 	}

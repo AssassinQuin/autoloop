@@ -38,6 +38,24 @@ autoloop status
 - **后端冲突**。全局 `agent.provider` 默认 claude。所有角色继承同一个后端，允许不同模型、重试策略、MCP 和独立审阅。混合配置仍可用 status、queue list 和 stop。启动时会列出冲突角色，由主对话协助选择后端。不要自动替换模型或清空队列。
 - **迁移示例**。若原来由 Claude 规划、Codex 开发，选用 Codex 后，将底座设为 `{"provider":"codex","cmd":"codex exec","sandbox":"workspace-write"}`，保留已有时间和上下文限制。核对每个角色的命令、模型、助手和权限，去掉不适用的 Claude 专属参数。若选 Claude，需配置 permission_mode 并核对 Codex 专属参数。保留角色名、任务 ID、依赖、原始验收、预算与已完成记录，逐项检查队列中的模型覆盖。重新 review、确认并 validate 后再续跑。
 
+## 微信 ClawBot 私聊（1.0.3 起）
+
+同一系统用户可以让多个项目共享一个微信 Bot。AutoLoop 用 Go 直连微信 iLink，无需安装 OpenClaw 或开放公网端口。每个项目默认关闭，启用后会把实例名、运行编号、进度、符合格式的任务编号和停机原因摘要发给绑定人。实例名和任务编号不要包含秘密。
+
+1. 用 `autoloop version` 核对驱动器。命令不在 PATH 时使用[安装表](#安装)里的完整路径。
+2. 首次执行 `autoloop wx login`，打开终端提示的本地二维码图片，本人微信扫码确认。如需验证码，只在本机输入。再向微信 **ClawBot** 私聊发送终端显示的 `绑定 配对码`。不要分享二维码或用户目录下的 `.autoloop/wxbot/session.json`。
+3. 单独开一个终端运行 `autoloop wx listen`，保持窗口打开。私聊发送「列表」验证连接。没有任务也会回复。只开一个监听，避免其他客户端同时收取此 Bot 的消息。Ctrl+C 结束监听，任务仍会运行。离线期间不能即时处理指令，重新监听可能收到两分钟内的消息。`wx status` 只检查本地绑定。
+4. 在实际使用的 `.autoloop/config/autoloop.json` 或 `-c` 指定文件顶层合并 `"wxbot": "HaChat"`，保留其他字段。新项目可用 `autoloop init --wxbot HaChat`。各项目使用不同名称，限 1 到 48 个英文字母、数字、短横线或下划线。需要定期报告时再设 `"report_minutes": 60`。
+5. 在项目目录运行 `autoloop notify-test` 预览。确认接收范围后用 `autoloop notify-test --send` 向所有已配置的 ClawBot 和 PushPlus 目标发送测试。核对手机实际送达。更改配置后重新 review、确认并 validate，下次运行生效。
+
+| 私聊示例 | 作用 |
+| --- | --- |
+| 列表 | 列出本机当前用户启用了 wxbot 的运行实例 |
+| 状态 0123456789abcdef | 查询进度，编号请从列表复制 |
+| 停止 0123456789abcdef | 只请求停止这次运行，当前任务可能仍在执行，请等停机通知 |
+
+只处理绑定人私聊的近期文本。续跑、改目标、追加预算交给主对话。通知不依赖监听进程，但需要有效会话。收不到时检查监听窗口，发送「列表」刷新会话。登录已失效时先退出监听，再用原账号重新登录并启动监听。
+
 ## 个人微信通知（PushPlus）
 
 多个项目可以共享一个微信接收账号，也可以把一个项目分别发给不同账号和订阅群组。消息通过 [PushPlus 发送接口](https://www.pushplus.plus/doc/guide/api.html) 进入个人微信的公众号。接收者和 PushPlus 都能看到摘要。此功能默认关闭，无需在电脑上登录微信。
@@ -97,12 +115,12 @@ autoloop notify-test
 autoloop notify-test --send
 ```
 
-两条命令都不会启动任务或调用原 notify 命令。自定义配置示例为 `autoloop -c .autoloop/config/perf.json notify-test --send`。在微信的公众号会话中看到「AutoLoop · hachat-go · 通知测试」才算验证成功。正式运行前重新 review、确认并 validate。运行中的任务不会自动采用新增的接收配置。
+同时配置 ClawBot 时，--send 也会发给绑定人。两条命令都不会启动任务或调用原 notify 命令。自定义配置示例为 `autoloop -c .autoloop/config/perf.json notify-test --send`。在微信的公众号会话中看到「AutoLoop · hachat-go · 通知测试」才算验证成功。正式运行前重新 review、确认并 validate。运行中的任务不会自动采用新增的接收配置。
 
 | 情况 | 排查方法 |
 | --- | --- |
 | 未识别 notify-test | 核对 version 打印的版本和实际程序路径，检查宿主插件缓存 |
-| 未配置 pushplus | 核对项目目录、实际使用的 -c 配置和 JSON 层级 |
+| 未配置 wxbot 或 pushplus | 核对项目目录、实际使用的 -c 配置和 JSON 层级 |
 | 密钥不可读或平台拒绝 | 核对启动账号、文件名、编码、token 是否过期和平台额度 |
 | 已受理但微信未收到 | 先试官网一对一消息，再检查公众号关注状态和 PushPlus 最终发送记录 |
 | 微信和桌面同时弹窗 | 微信与 notify 可以并用。确认原 notify 只用于桌面提醒后，按需把它设为 ""。宿主自己的系统通知另行设置 |
@@ -112,7 +130,7 @@ autoloop notify-test --send
 - **多个实例共用一个微信**。分别设置 `hachat-go`、`solostone` 等不同的 instance，均用 `["me"]`。分布在多台机器上时需分别配置本地密钥。每次运行另有随机运行编号，便于对照本地驱动日志。
 - **一个实例发往多个目标**。例如 `["me", "backup", "me:ops"]` 会分别使用 me.token、backup.token 和 me.token 对应的 [PushPlus 群组](https://www.pushplus.plus/doc/function/more.html) ops。群组成员都可见，只有明确授权后才添加。实例名、账号别名、群组编码限 1 到 48 个英文字母、数字、短横线或下划线。别名和任务编号中不要写秘密。
 - **通知范围**。发送启动、定期进度、目标达标、固定队列完成和停止摘要。定期报告在任务边界或等待准入时检查，0 表示关闭。单项完成和重试不推送。消息包含进度、任务编号、尝试次数、停止原因分类和裁决提示。原始日志、任务正文和路径不发往 PushPlus。未通过启动确认、进程被强杀或机器离线时不能依赖微信通知。
-- **结果**。`accepted` 表示平台受理，`partial` 表示部分失败，`failed` 表示失败。平台受理后仍可能投递失败，需在微信或平台记录核实。通知失败会写入驱动日志和 journal，主对话仍负责裁决。微信回复不会触发任何命令。
+- **结果**。`accepted` 表示平台受理，`partial` 表示部分失败，`failed` 表示失败。平台受理后仍可能投递失败，需在微信或平台记录核实。通知失败会写入驱动日志和 journal，主对话仍负责裁决。PushPlus 公众号回复不会触发任何命令。
 
 ## 将未解决的问题交回主对话
 

@@ -47,6 +47,7 @@ type AdmitCfg struct {
 
 // Config 是 autoloop.json 的解析结果。
 type Config struct {
+	WXBot          string `json:"wxbot,omitempty"`
 	PushPlus       *PushPlusConfig
 	StandardsFiles []string
 	QualityChecks  map[string]string
@@ -88,6 +89,7 @@ const (
 )
 
 type rawConfig struct {
+	WXBot            string               `json:"wxbot"`
 	PushPlus         *PushPlusConfig      `json:"pushplus"`
 	StandardsFiles   []string             `json:"standards_files"`
 	QualityChecks    map[string]string    `json:"quality_checks"`
@@ -179,7 +181,7 @@ func loadConfig(path string, inspect bool) (Config, error) {
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"standards_files": true, "quality_checks": true, "admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
-		"retro_every": true, "max_retros": true, "notify": true, "pushplus": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
+		"retro_every": true, "max_retros": true, "notify": true, "pushplus": true, "wxbot": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
 		"default_verify": true, "agents": true, "goal": true,
 	}
 	if _, legacy := keys["max_cost_usd"]; legacy {
@@ -342,6 +344,10 @@ func loadConfig(path string, inspect bool) (Config, error) {
 		} else {
 			cfg.MaxRetros = *raw.MaxRetros
 		}
+	}
+	cfg.WXBot = raw.WXBot
+	if _, exists := keys["wxbot"]; exists && !pushName.MatchString(cfg.WXBot) {
+		errs = append(errs, "wxbot: 实例名限 1 至 48 位字母、数字、短横线或下划线")
 	}
 	cfg.PushPlus = raw.PushPlus
 	if cfg.PushPlus != nil {
