@@ -1,7 +1,7 @@
 {
   "name": "autoloop",
   "displayName": "AutoLoop",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "AutoLoop runs Claude Code and Codex tasks with dedicated executors, verifies results and replans toward a measurable goal.",
   "author": {
     "name": "Quin",

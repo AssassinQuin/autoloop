@@ -93,6 +93,8 @@ init 生成草案，review 只读取并展示。主对话补充相关项目实�
 
 run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预检先于基线和任务。监督模式开发者末行 AUTOLOOP_CHECKS JSON 必含 goal、code、comments、docs、tests、process 的具体证据，缺项按失败处理。quality_checks 按键排序，每项写入 journal，阻止未通过检查的交付。规划和审阅沿用各自协议。
 
+**项目互斥**。每个工作树的 .autoloop/instance.guard 使用系统独占写锁。Unix 使用 flock，Windows 使用拒绝其他写入者的文件共享模式。退出自动释放内核锁，保留固定文件，避免删除后产生新的锁对象。另保留工作目录 RUN.lock，并检查 .autoloop/state 下的旧版活动锁。run 和 confirm 都要先取得运行名额。冲突时不消费任务、清理 STOP 或改写已有队列。status 展示在跑的配置，stop 核对配置与工作目录。独立 worktree 互不占用运行名额。
+
 **`run` 的主循环**
 
 1. 校验配置；把上次异常退出留在 `running` 的格复位为 `pending`；写锁文件（含 pid），重复启动直接退出并报错。
@@ -323,13 +325,13 @@ marketplace 指向 `dist/autoloop`。bin 下的 autoloop 保持 Apple Silicon �
 
 **选型与上下文**。effectiveAgent 在发车时统一决定请求模型，按 retries 而非 attempts 判断是否验收重试。主模型随会话结果记入流水，避免判级后错误回填升级模型。status --models 只聚合带 provider 的历史判级事件。context_chars 分项裁剪可变历史，不改变规则和绑定前缀，不限制模型生成量。
 
-**会话内分派**。subagent_models 是 lookup、coder、reviewer 到显式模型名的映射。角色覆盖时整表替换，跨后端不继承。仅为已配置的助手生成 loop_* 临时角色，Claude 用 --agents 文件，Codex 用 agents.<name>.config_file。检索和审查助手在 CC 使用 Read/Grep/Glob 以及显式授权的 MCP。Codex 子角色请求 read-only，强制只读请在父会话指定 sandbox。短报告与不递归派发为提示词约定。子助手不单独进入队列。跨 CLI 走队列交接。
+**会话内分派**。subagent_models 是 lookup、coder、reviewer 到显式模型名的映射。角色覆盖时整表替换。仅为已配置的助手生成 loop_* 临时角色，Claude 用 --agents 文件，Codex 用 agents.<name>.config_file。检索和审查助手在 CC 使用 Read/Grep/Glob 以及显式授权的 MCP。Codex 子角色请求 read-only，强制只读请在父会话指定 sandbox。短报告与不递归派发为提示词约定。子助手不单独进入队列。角色和助手均沿用实例后端。
 
 **MCP 范围**。mcp_allow 缺省沿用 CLI 或同后端底座，空数组表示排除全部配置服务。CC 使用 --strict-mcp-config。设置 subagent_mcp 后，每个 loop_* 助手的 tools 列表只附加获准服务器的 mcp__名称__*，没分配就不附加。父会话仍可用全集。主会话可用工具与 MCP 自身权限共同决定实际能力。
 
 Codex 子角色继承父会话 MCP，要求独立名单时拆成队列角色。validate 和发车按同一项目目录和环境读取 codex mcp list --json，仅生成排除项，再复查已启用集合，名单不符时中止。服务定义和完整探测输出不进入日志。此检查只覆盖 CLI 枚举到的服务，不能代替系统权限或进程隔离。
 
-**后端选择**：全局和角色都可声明 `provider`，全局缺省 claude。同后端稀疏合并，跨后端只继承 max_wall_minutes、quiet_minutes 和 context_chars，保留独立的全局纪律册回落。切回 Claude 时显式指定 permission_mode。全局 provider 变更需重启。
+**后端选择**。每个实例只使用一个 CLI。agent.provider 缺省 claude，角色可省略或声明相同值。冲突时由主对话协助选择后端，保留角色、模型分工和任务现场，禁止自行切换供应商。加载、热重载和实际派发前核对后端。可识别直接调用的 claude 和 codex 命令，无法推断任意外部包装脚本的内部行为。
 
 Codex 通过 stdin 接收提示词。只解析 stdout JSONL，正常结束要求 turn.completed、进程退出码 0 且未超时，之后按原流程验收。item 事件供工具审计与末条回复提取。usage.cached_input_tokens 是输入中的缓存部分。Codex 角色拒绝 Claude 专属参数。init --provider codex 跳过 Claude 探测和子角色播种。参见 [README](../README.md#codex-cli-与多角色队列)。
 
@@ -380,7 +382,7 @@ Codex 通过 stdin 接收提示词。只解析 stdout JSONL，正常结束要求
 
 验收脚本独立输出 `AUTOLOOP_REVIEW=revise` 或旧版“审阅退回，待修订”（可跟“，见 路径”）时，退出 0 也不能视作批准。旧目标的 reviewer 阶段检查触发后记 revise 和 evaluated，撤下本批待做项，计一次停滞，再规划。原生审阅的回归阶段触发时按退回修订。模型回复中的同名字符串不能代替脚本信号。新规划在停滞时要求说明原因和修正措施，不额外派复盘格。
 
-Codex 角色可选 transport 与 transport_provider，仅在显式 https 或 websocket 模式向对应 CLI 传入提供方和 supports_websockets。auto 沿用本机 CLI。切换后端不继承传输参数。
+Codex 角色可选 transport 与 transport_provider，仅在显式 https 或 websocket 模式向对应 CLI 传入提供方和 supports_websockets。auto 沿用本机 CLI。Claude 不接受 Codex 专属传输参数。
 
 ## 来源
 
