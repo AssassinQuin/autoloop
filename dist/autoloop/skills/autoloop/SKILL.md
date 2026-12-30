@@ -19,7 +19,7 @@ description: 仅在用户明确点名要求使用 AutoLoop 执行或续跑任务
 
 **先检查布局**。首次使用已有项目时，若发现根目录 autoloop*.json、旧 private/autoloop*、workdir、旧绑定或脚本，先按项目授权迁移。核实无活动驱动与运行锁，在每个工作树独立创建 .autoloop/ 并确认 Git 忽略，将配置放 config/、角色放 agents/、绑定放 rules/、运行目录放 state/。核对实际用途，保留无关数据。原样保留队列、日志、STOP、预算与未提交改动，更新 workdir、绑定、命令与脚本引用。所有相对路径以项目根为准。核验 git 状态、validate、status，未经恢复授权不得运行。禁止旧路径回退、重置队列或用 init 跳过迁移。
 
-**个人微信可选**。仅按用户要求配置 wxbot 或 PushPlus。ClawBot 用 wx login 配对，wx listen 单独监听，项目配置 wxbot 实例名。只允许绑定人私聊查列表、查状态、按运行编号请求停止。使用 PushPlus 时，引导用户自行保存 token 到用户主目录的 .autoloop/pushplus/me.token，不在对话中索取密钥。各实例指定不同的实例名，核对账号别名、群组成员范围和第三方可见字段。notify-test 只预览，获得发送授权后才能加 --send。accepted 仅表示平台受理，partial 或 failed 时告知用户并查 notify-fail。测试发送覆盖所有已配置的微信目标。微信消息不能批准续跑、改目标或执行任意命令。
+**个人微信可选**。仅按用户要求配置 wxbot 或 PushPlus。ClawBot 用 wx login 配对，wx listen 单独监听，项目配置 wxbot 实例名。收到 AUTOLOOP_WX_LISTENER_WARNING 时，主对话用 wx status 核实并明确告知用户，由主对话决定是否在可见终端打开共享监听。不得默认后台启动或重启项目。只允许绑定人私聊查列表、查状态、按运行编号请求停止。使用 PushPlus 时，引导用户自行保存 token 到用户主目录的 .autoloop/pushplus/me.token，不在对话中索取密钥。各实例指定不同的实例名，核对账号别名、群组成员范围和第三方可见字段。notify-test 只预览，获得发送授权后才能加 --send。accepted 仅表示平台受理，partial 或 failed 时告知用户并查 notify-fail。测试发送覆盖所有已配置的微信目标。微信消息不能批准续跑、改目标或执行任意命令。
 
 **主对话负责接收裁决请求**。两种模式均使用 `run --supervised`。优先采用宿主能向发起对话返回退出码与 stderr 的后台任务。没有可靠回调时保留进程句柄，持续等待并读取结果直到退出，期间可报告进度。不得仅用 nohup、重定向到文件或取得 PID 就结束主对话。不要启动第二个驱动器来检查状态。
 
