@@ -36,7 +36,7 @@
 **非目标（这一版不做）**
 
 - 交互会话里的 hook 强制层、任务面板界面。
-- 通知渠道（停机只落文件和退出码）。
+- 直接执行远程聊天消息中的命令。
 - Claude Code 和 Codex CLI 之外的会话协议，以及同一工作区多格并行写入。
 - 任务依赖图、多队列并发。
 - 把 `tools/league/taskpanel.py` 等旧机制迁进来。
@@ -85,7 +85,7 @@ autoloop/
 
 ## 7. 驱动器
 
-命令包括 `review`、`confirm`、`version`、`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省 `.autoloop/config/autoloop.json`。
+命令包括 `notify-test`、`review`、`confirm`、`version`、`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省 `.autoloop/config/autoloop.json`。
 
 **项目约定**
 
@@ -265,9 +265,11 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 
 ## 16. 通知与定期报告（已实现，2026-12-28，随第 15 节同批）
 
-负责人 2026-12-28 拍板：要有定期报告、完成通知、当前进度、队列改动与复盘结论的报告。这推翻第 3 节非目标里的「通知渠道（停机只落文件和退出码）」——文件与退出码照旧，通知是加在之上的出口。
+自定义 notify 命令经 stdin 接收完整 JSON。可选的 pushplus 出口只发白名单摘要，两者互不依赖。未配置任何出口时关闭通知。接入与测试见 README 的个人微信通知。审核时展示实例和接收别名，目标变化需要重新确认。
 
-**形态与 `admit` 同构**：配置一条 `notify` 命令，驱动器在事件点调用；不设缺省，不写即关闭，`status` 显示「通知：关」。驱动器不挑渠道（osascript、Windows toast、webhook 都是项目配置的事），只保证把结构化事件以一行 JSON 从 stdin 交给命令（event、cell_id、title、attempt、cost、改动摘要、面板文本），命令走配置的 shell 与第 11 节同一套解析。
+**微信推送**。从用户主目录按别名读取 token。每次运行生成独立编号，驱动日志、个人微信和停机裁决事件可按 instance 和 run_id 关联。启动和固定队列完成单独发微信，其余选取 report、stopped、goal-done。只发进度计数、受限格式的任务编号和本地生成的原因与提示。固定 HTTPS 地址，不跟随重定向，单次最多 6 秒，各目标共用 30 秒预算。分别检查 HTTP 状态和平台 code，失败不回显响应正文。accepted 只表示平台受理，partial 表示部分失败。
+
+**后续命令设计（未启用）**。发送回执只记录投递结果。若需要远程控制，另设有身份验证的命令入口，按用户权限、实例和本次运行编号定位，校验有效期并去重。先支持只读状态，再支持请求停止。过期或不匹配的请求拒绝执行。续跑、改目标或追加预算交主对话裁决。禁止把聊天内容拼成 shell 命令。
 
 **事件点**
 
@@ -281,7 +283,7 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 
 **失败处理**：通知命令失败或超时不停循环——通知不是闸门；但记 journal（类别 `notify-fail`）并打一行日志，不静默。
 
-**实现落点（2026-12-28）**：配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`input_tokens`、`output_tokens`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；检查点在每格结束与 admit 等待循环每轮。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
+**自定义通知**。配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`input_tokens`、`output_tokens`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；检查点在每格结束与 admit 等待循环每轮。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
 
 ## 17. 版本、分发与更新
 

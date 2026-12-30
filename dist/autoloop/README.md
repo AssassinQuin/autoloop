@@ -30,13 +30,36 @@ autoloop status
 
 所有 run 在清除 STOP 和执行预检前校验确认记录。预检失败不消耗任务次数。托管模式的开发角色还必须提供目标、代码、注释、文档、测试、流程六项自检证据。驱动器检查格式与缺项，正确性依靠质量检查、任务验收与审阅。未配置质量检查时会明确提醒。
 
+## 个人微信通知（PushPlus）
+
+可将多个项目发送到同一个微信，也可以把一个项目分别发给不同账号和订阅群组。消息通过 [PushPlus 发送接口](https://www.pushplus.plus/doc/guide/api.html) 进入个人微信的公众号。接收者和 PushPlus 都能看到摘要。此功能默认关闭，无需在电脑上登录微信。
+
+1. 在 [PushPlus](https://www.pushplus.plus/) 绑定个人微信并取得发送 token。将 token 单独存入当前用户主目录下的 `.autoloop/pushplus/me.token`，使用 UTF-8 无 BOM 纯文本，文件只含一行密钥。Windows 上对应 `%USERPROFILE%\.autoloop\pushplus\me.token`。限制为当前用户可读，macOS 和 Linux 可设文件权限为 600。不要放进项目、聊天、命令参数或日志。
+2. 新项目可用 `autoloop init --pushplus hachat-go`，会选用别名 `me`，报告间隔为 60 分钟。已有项目直接合并下方字段到本地配置，保留现有任务。若只需要微信，在核实用途后可将原 Windows 通知命令 `notify` 设为空字符串。
+3. 运行 `autoloop notify-test` 本地预览，核实目标后用 `autoloop notify-test --send` 向所有列出的目标发送一次真实测试。两者都不会运行任务或调用原 notify 命令。检查微信是否收到，再按项目约定 review、确认、validate 和启动。自定义配置在子命令前加 `-c .autoloop/config/文件名.json`。
+
+```json
+{
+  "pushplus": {
+    "instance": "hachat-go",
+    "targets": ["me"]
+  },
+  "report_minutes": 60
+}
+```
+
+- **多个实例共用一个微信**。分别设置 `hachat-go`、`solostone` 等不同的 instance，均用 `["me"]`。分布在多台机器上时需分别配置本地密钥。每次运行另有随机运行编号，便于对照本地驱动日志。
+- **一个实例发往多个目标**。例如 `["me", "backup", "me:ops"]` 会分别使用 me.token、backup.token 和 me.token 对应的 [PushPlus 群组](https://www.pushplus.plus/doc/function/more.html) ops。群组成员都可见，只有明确授权后才添加。实例名、账号别名、群组编码限 1 到 48 个英文字母、数字、短横线或下划线。别名和任务编号中不要写秘密。
+- **通知范围**。发送启动、定期进度、目标达标、固定队列完成和停止摘要。定期报告在任务边界或等待准入时检查，0 表示关闭。单项完成和重试不推送。消息包含进度、任务编号、尝试次数、停止原因分类和裁决提示。原始日志、任务正文和路径不发往 PushPlus。未通过启动确认、进程被强杀或机器离线时不能依赖微信通知。
+- **结果**。`accepted` 表示平台受理，`partial` 表示部分失败，`failed` 表示失败。平台受理后仍可能投递失败，需在微信或平台记录核实。通知失败会写入驱动日志和 journal，主对话仍负责裁决。微信回复不会触发任何命令。
+
 ## 将未解决的问题交回主对话
 
 由 Claude Code 或 Codex 主对话启动时，使用 `autoloop run --supervised`。首次提交一句话目标时用 `autoloop run --supervised "目标描述"`。发起方保留进程句柄并等待退出，或使用能把退出码和 stderr 返回给同一对话的后台任务。单独运行 CLI 无法唤醒已结束的聊天。
 
 能重试或修订的错误先在循环内处理。重试耗尽、连续两次基础设施故障、GIVEUP、审阅修订超限、预算耗尽、目标停滞等情况需要主对话裁决。驱动器保留现场，在 stderr 输出一行 `AUTOLOOP_DECISION_REQUIRED` 加 JSON。监督模式退出码为 3，普通运行保留已有退出码。正常完成、用户 STOP 和 stop_if 命中不请求裁决。监督模式中 stop_if 退出 1 表示继续，其他非零或超时视为异常。
 
-请求包含原因、问题和可用的任务编号、尝试次数、证据、日志及现场路径。已有 notify 仍接收 stopped 事件，裁决请求带 `decision_required: true`。返回给主对话的 notify_status 区分未配置、未尝试、失败和命令成功。命令成功只表示本地命令退出 0。启动失败可能没有可写现场，此时直接检查返回信息。
+请求包含原因、问题和可用的任务编号、尝试次数、证据、日志及现场路径。已有 notify 仍接收 stopped 事件，裁决请求带 `decision_required: true`。返回给主对话的 notify_status 区分未配置、未尝试、失败、部分失败、平台受理和命令成功。命令成功只表示本地命令退出 0。启动失败可能没有可写现场，此时直接检查返回信息。
 
 主对话核实证据后在授权内裁决。超出授权时问用户，不得自动重启、重置预算或跳过验收。
 
@@ -356,7 +379,7 @@ autoloop status
 可选能力（都不配即关）：
 
 - **复盘格**（`retro_every` / `max_retros`）：每完成 N 格自动插一格复盘会话，只获准三件事——改写绑定（路线）文件、`queue add` 加 pending 格、`queue rm` 删 pending 格。复盘永远不能把任何格标成 done，改不了任何已写入格的验证命令。
-- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report / binary-swapped 事件点把一行 JSON（事件、格号、Token 用量、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败写入流水和驱动日志，裁决请求另经 stderr 返回。
+- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report / binary-swapped 事件点把一行 JSON（事件、格号、Token 用量、改动摘要、面板）从 stdin 交给配置的命令——自定义通知命令和内置 PushPlus 可同时配置。通知失败写入流水和驱动日志，裁决请求另经 stderr 返回。
 - **verify 闸门墙钟**（`verify_timeout_sec`）：验证命令的硬上限（秒，缺省 300）；超时是格子红，红因记 `verify timeout (limit X)` 与退出码红区分。
 - **agent 角色注册表与模型分层**（`agents`）：内置角色 `worker`（执行缺省）/ `planner`（补格/拆解/复盘缺省）各配一个 `model` 即完成分层——同一后端内，格子 `model` > 验收重试 `retry_model` > 角色 `model` > `agent.model`。让贵的模型动任务结构，便宜的模型干执行。另可按项目自定义任意角色，每个角色是 `agent` 段的稀疏覆盖（模型、轮数、工具、墙钟预算……）外加 `rules_file` 专用纪律册；格子用 `queue add --agent <角色>` 指定。例：`coder` 配强模型全工具、`docs` 配中档模型+文风纪律册、`infra` 配低轮数。未知角色发车前当场拒。
 - **拆解格**：`queue add --decompose` 给大任务打标记——轮到执行前驱动器先派拆解会话，把大格拆成带各自验证命令的子格（`<原id>-pN`），「不值得拆」也是合法结论。每格至多拆一次。
