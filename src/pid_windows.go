@@ -14,7 +14,7 @@ import (
 func pidAlive(pid int) bool {
 	out, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH").Output()
 	if err != nil {
-		return false
+		return true // 无法确认旧进程已退出时保留锁，避免并发写同一个项目。
 	}
 	return strings.Contains(string(out), fmt.Sprintf("\"%d\"", pid))
 }

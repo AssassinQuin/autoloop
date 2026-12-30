@@ -46,7 +46,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 格边界核对已确认的配置和规范，变更后暂停等待新确认。报告频率可热改。
 
-**锁与停机**：`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。
+**锁与停机**。每个项目目录同一时间仅运行一个实例，独立 worktree 各自运行。项目级 instance.guard 使用系统锁，保留文件，不手删。`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。
 
 **平台分叉**：`*_unix.go`/`*_windows.go` 成对——claude 解析（Windows 三形态：原生 exe / cmd 垫片经 cmd.exe / PATH）、pid 探测、路径处理。Windows 行为只能在那台机器上验收（§13.2，负责人执行）。
 
@@ -57,7 +57,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 - 注释纪律：WHY 不复述 WHAT、禁补丁式叙事与日期戳（变更历史进 commit message）、测试注释三要素（测什么｜输入｜期望）。commit message 中文一句话，不放署名脚注。
 - `.autoloop/`、`dist-bin/`、根 `bin/` 不入库；`dist/autoloop` 组装产物与五个平台二进制入库随发（§17 裁决）。
 - **重建二进制用 `go run ./scripts/build`，不要 `go build -o` 直覆 `dist/autoloop/bin/autoloop`**：构建脚本用同目录临时文件和原子替换 换 inode，因为驱动器可能正从这个路径跑着，原地覆写会被 macOS 签名校验 SIGKILL。
-- `init --provider codex` 只生成项目配置与知识文件。跨后端角色只继承时间限制和 `context_chars`。会话内 `subagent_models` 按后端独立配置，`status --models` 统计主会话请求模型。Codex 仅允许 read-only/workspace-write，详见设计 §19。
+- `init --provider codex` 只生成项目配置与知识文件。所有角色必须与 agent.provider 一致，冲突交给主对话选择，不重置队列和模型分工。会话内 `subagent_models` 按后端独立配置，`status --models` 统计主会话请求模型。Codex 仅允许 read-only/workspace-write，详见设计 §19。
 - MCP 分配见设计 §19。显式 `mcp_allow: []` 禁用全部配置服务。CC 会话内助手用 `subagent_mcp` 细分，Codex 要用独立队列角色限制名单。不要把 MCP 原始探测输出写入日志。
 - Claude 权限模式白名单 `auto/acceptEdits/dontAsk/bypassPermissions`，缺省 `auto`；`permission_mode` 缺失拒绝启动。
 

@@ -152,6 +152,11 @@ type rawAdmit struct {
 
 // LoadConfig 读并校验配置文件；错误全部累积后一次返回。
 func LoadConfig(path string) (Config, error) {
+	return loadConfig(path, false)
+}
+
+// 仅 status、queue list 和 stop 可查看或停止旧的混合配置。
+func loadConfig(path string, inspect bool) (Config, error) {
 	root, err := configRoot(path)
 	if err != nil {
 		return Config{}, err
@@ -370,6 +375,11 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, "agent: required")
 	} else {
 		cfg.Agent = applyOverrides(AgentCfg{Provider: "claude", MaxTurns: defaultMaxTurns, BundledSkills: true}, raw.Agent)
+		if !inspect {
+			if err := singleProvider(cfg); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
 		errs = append(errs, agentErrors("agent", cfg.Agent, raw.Agent)...)
 		for role, ov := range cfg.Agents {
 			if ov != nil {

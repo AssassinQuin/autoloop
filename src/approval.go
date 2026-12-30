@@ -70,7 +70,7 @@ func cmdApproval(action string, args []string) error {
 		return err
 	}
 	if action == "confirm" {
-		release, err := AcquireLock(cfg.Workdir)
+		release, err := acquireInstance(cfg, cfgPath)
 		if err != nil {
 			return err
 		}

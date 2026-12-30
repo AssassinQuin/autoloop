@@ -7,6 +7,10 @@ description: 仅在用户明确点名要求使用 AutoLoop 执行或续跑任务
 
 负责人离开期间的循环由外部驱动器 `autoloop` 接手。先检查平台与版本。插件 bin 下 Apple Silicon 使用 autoloop，Intel Mac 用 autoloop-darwin-amd64，Windows x64 用 autoloop.exe，Linux 用 autoloop-linux-amd64 或 autoloop-linux-arm64。以下命令里的 autoloop 指所选可执行文件。
 
+**每个项目目录只运行一个实例**。先查项目 status 和旧版 RUN.lock。独立 Git worktree 各自运行。同一项目有其他运行时先报告对应配置、后端与任务进度，不得换配置、工作目录或微信名称绕开。核对已有任务、依赖、验收和预算，合并重复需求前向用户说明影响。不要擅自停止旧任务。
+
+**每个实例只选一个后端**。遇到混合配置，列出冲突角色及关联任务，请用户选择 Claude Code 或 Codex。保留队列、模型分工、审阅和权限边界。核对专属参数、角色与逐任务模型，禁止静默改用默认模型。调整后重新提交用户确认。
+
 **先向用户展示项目执行约定**。只有明确点名的执行请求才交给 AutoLoop。普通开发由主对话完成。项目已提供验收脚本时可用 `init --verify '<命令>'`。已有配置直接 review，不覆盖旧文件。
 
 1. 从当前请求、项目规则和引用文件、已有实现、测试与 CI、可用且相关的用户记忆中提炼约定。写明来源，区分明示要求、项目事实与推断。只把非敏感摘要写入本地 binding.md，新项目也可用 `init --preferences '<来源及摘要>'`。不得复制私人记录、凭据或跨项目套用偏好。没有记忆时如实说明。补齐 standards_files、preflight 和 quality_checks。命令和模型变动先核对权限。

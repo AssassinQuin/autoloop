@@ -1,6 +1,6 @@
 # autoloop
 
-**给出目标和验收命令，autoloop 自动拆任务、执行、复测，并根据结果调整下一步。** 可以让 Claude Code 规划、Codex 执行，也可以全程使用同一个后端。升级到 0.10 后，已有队列首次运行也需确认项目约定。
+**给出目标和验收命令，autoloop 自动拆任务、执行、复测，并根据结果调整下一步。** 每个项目目录同时只运行一个实例，整个实例选用 Claude Code 或 Codex。升级到 0.10 后，已有队列首次运行也需确认项目约定。
 
 ## 快速开始
 
@@ -30,9 +30,17 @@ autoloop status
 
 所有 run 在清除 STOP 和执行预检前校验确认记录。预检失败不消耗任务次数。托管模式的开发角色还必须提供目标、代码、注释、文档、测试、流程六项自检证据。驱动器检查格式与缺项，正确性依靠质量检查、任务验收与审阅。未配置质量检查时会明确提醒。
 
+## 项目实例和旧配置
+
+同一工作树可以保留多份配置、队列和目标，但同时只有一个运行名额。切换 `-c`、工作目录、后端或微信实例名都不会增加名额。独立 Git worktree 各自拥有运行名额和本地状态。新任务属于现有目标时，先复核队列、依赖和验收条件，避免重复排队。目标改变时单独保存配置和状态，待前一轮退出后再启动。
+
+- **启动冲突**。用 `autoloop status` 核实运行中的 PID、配置、后端和工作目录。选错配置时 stop 会拒绝操作。确需停止时指定正在运行的配置，如 `autoloop -c .autoloop/config/perf.json stop`。等待进程退出，切勿手删锁。升级前先让旧驱动退出，旧程序不会识别新项目锁。
+- **后端冲突**。全局 `agent.provider` 默认 claude。所有角色继承同一个后端，允许不同模型、重试策略、MCP 和独立审阅。混合配置仍可用 status、queue list 和 stop。启动时会列出冲突角色，由主对话协助选择后端。不要自动替换模型或清空队列。
+- **迁移示例**。若原来由 Claude 规划、Codex 开发，选用 Codex 后，将底座设为 `{"provider":"codex","cmd":"codex exec","sandbox":"workspace-write"}`，保留已有时间和上下文限制。核对每个角色的命令、模型、助手和权限，去掉不适用的 Claude 专属参数。若选 Claude，需配置 permission_mode 并核对 Codex 专属参数。保留角色名、任务 ID、依赖、原始验收、预算与已完成记录，逐项检查队列中的模型覆盖。重新 review、确认并 validate 后再续跑。
+
 ## 个人微信通知（PushPlus）
 
-可将多个项目发送到同一个微信，也可以把一个项目分别发给不同账号和订阅群组。消息通过 [PushPlus 发送接口](https://www.pushplus.plus/doc/guide/api.html) 进入个人微信的公众号。接收者和 PushPlus 都能看到摘要。此功能默认关闭，无需在电脑上登录微信。
+多个项目可以共享一个微信接收账号，也可以把一个项目分别发给不同账号和订阅群组。消息通过 [PushPlus 发送接口](https://www.pushplus.plus/doc/guide/api.html) 进入个人微信的公众号。接收者和 PushPlus 都能看到摘要。此功能默认关闭，无需在电脑上登录微信。
 
 1. 在 [PushPlus](https://www.pushplus.plus/) 绑定个人微信并取得发送 token。将 token 单独存入当前用户主目录下的 `.autoloop/pushplus/me.token`，使用 UTF-8 无 BOM 纯文本，文件只含一行密钥。Windows 上对应 `%USERPROFILE%\.autoloop\pushplus\me.token`。限制为当前用户可读，macOS 和 Linux 可设文件权限为 600。不要放进项目、聊天、命令参数或日志。
 2. 新项目可用 `autoloop init --pushplus hachat-go`，会选用别名 `me`，报告间隔为 60 分钟。已有项目直接合并下方字段到本地配置，保留现有任务。若只需要微信，在核实用途后可将原 Windows 通知命令 `notify` 设为空字符串。
@@ -108,7 +116,7 @@ autoloop -c .autoloop/config/perf.json status --models
 
 ### 按任务类型测试，退回后直接复审
 
-以下是新目标的配置片段。把这些字段合入 `init` 生成的配置，保留已有的工作目录、绑定和命令等字段。示例中的脚本由项目提供。
+以下是新目标的配置片段。把这些字段合入 `init --provider codex` 生成的配置，保留已有的工作目录、绑定和命令等字段。示例中的脚本由项目提供。
 
 ```json
 {
@@ -231,13 +239,14 @@ autoloop confirm REVIEW_ID
 autoloop run
 ```
 
-已有项目直接编辑配置。纯 Codex 使用 `"agent": {"provider":"codex","max_wall_minutes":40}`。混用时可让 Claude 规划、Codex 执行，再用 `--agent reviewer` 指派只读审查。以下为配置片段。
+已有项目直接编辑配置。下面三个角色都使用 Codex，审阅角色有单独的只读沙箱。
 
 ```json
 {
-  "agent": {"cmd":"claude -p","permission_mode":"auto","max_wall_minutes":40},
+  "agent": {"provider":"codex","max_wall_minutes":40},
   "agents": {
-    "worker": {"provider":"codex"},
+    "planner": {"sandbox":"read-only"},
+    "worker": {"sandbox":"workspace-write"},
     "reviewer": {"provider":"codex","sandbox":"read-only"}
   }
 }
@@ -245,7 +254,7 @@ autoloop run
 
 同一次运行中，Codex 在验收失败重试和内置审阅退回修订时自动续接原开发线程。只有角色、执行配置和项目根目录一致且收到有效线程 ID 才续接。切换模型、使用 `--ephemeral`、重启驱动器或前次会话异常都会新开。流水中的 `resumed: true` 表示本次尝试调用了 resume。Claude Code 仍使用独立短会话。
 
-同一队列逐格串行。切换后端只继承墙钟、静默告警时间和历史上下文长度，模型、工具、额外参数独立设置。Claude Code 用 `claude -p` 读取 stdin，按 stream-json 的 `result` 判定会话结果。Codex 默认运行 `codex exec --json --sandbox workspace-write -`，不读取 Claude 的 MCP 白名单或子角色文件。只读审查不能写报告，验收命令仍由驱动器在宿主 shell 运行。只使用可信配置、任务和验证命令。
+同一队列逐格串行。Claude Code 用 `claude -p` 读取 stdin，按 stream-json 的 `result` 判定会话结果。Codex 默认运行 `codex exec --json --sandbox workspace-write -`，不读取 Claude 的 MCP 白名单或子角色文件。只读审查不能写报告，验收命令仍由驱动器在宿主 shell 运行。只使用可信配置、任务和验证命令。
 
 用 `max_wall_minutes`、`max_attempts` 和 `max_retries` 限制单次时长、总尝试次数和失败重试。旧配置的 `max_cost_usd` 会触发提示并被忽略，升级后不再按金额停机。`validate` 探测各命令版本，不验证账号额度或模型权限。
 
@@ -273,18 +282,13 @@ autoloop run
       "model": "sonnet",
       "retry_model": "opus",
       "subagent_models": {"lookup": "haiku", "coder": "sonnet", "reviewer": "sonnet"}
-    },
-    "codex_dev": {
-      "provider": "codex",
-      "model": "gpt-5.4",
-      "subagent_models": {"lookup": "gpt-5.4-mini", "reviewer": "gpt-5.4"}
     }
   }
 }
 ```
 
-- **主会话**。用 `--agent codex_dev` 指派 Codex。未指定角色时，普通 agent 格走 worker，补格、拆解、复盘走 planner。只有验收失败后的重试才用 `retry_model`，基础设施错误不触发升级。逐格 `--model` 始终优先。
-- **会话内助手**。`lookup` 负责检索，`coder` 负责限定范围的实现，`reviewer` 负责审查。只配需要的助手，每项必须给出模型。同后端角色可继承整张表，显式 `{}` 清空继承。助手与主会话使用同一 CLI。跨 CLI 用不同队列格交接。
+- **主会话**。用 `--agent worker` 指派开发角色。未指定角色时，普通 agent 格走 worker，补格、拆解、复盘走 planner。只有验收失败后的重试才用 `retry_model`，基础设施错误不触发升级。逐格 `--model` 始终优先。
+- **会话内助手**。`lookup` 负责检索，`coder` 负责限定范围的实现，`reviewer` 负责审查。只配需要的助手，每项必须给出模型。同后端角色可继承整张表，显式 `{}` 清空继承。助手与主会话使用同一 CLI。
 - **上下文**。`context_chars` 分别限制踩坑本、失败记录、交接摘要和验证尾部的字符数，超限保留末尾。0 表示不额外裁剪。规则、绑定、任务和验收命令保持完整。建议先用 1024，诊断信息不足时调高。
 - **观察**。`validate`、`run` 启动日志与 `status` 展示调度模式、模型、MCP 和助手配置。`status --models` 按已尝试的格统计规划、拆解、补格、复盘、交接与原生审阅修订，另按后端、角色、请求模型汇总退回、续接、MCP、助手、失败与 Token 用量。MCP 和助手统计的是流水中可见的使用会话数，工具内部调用可能不可见。历史 pass 中带退回标记的记录单列，原队列不改写。未标注后端的旧流水不参与统计。默认模型显示为 (default)。子助手的用量取决于 CLI 回报，无法独立归因。Codex 缓存读取已包含在输入中，请勿重复相加。
 
@@ -292,7 +296,7 @@ autoloop run
 
 ### 按助手分配 MCP
 
-先确定这个角色需要哪些服务器，再按助手分配。示例只引用已配置的服务，名称按本机实际情况填写。把以下角色合入 `agents`，先运行 `validate` 检查，再用 `status` 查看生效名单。
+先确定这个角色需要哪些服务器，再按助手分配。示例只引用已配置的服务，名称按本机实际情况填写。以下示例用于 Claude Code。把角色合入 `agents`，先运行 `validate` 检查，再用 `status` 查看生效名单。
 
 ```json
 {
@@ -309,21 +313,21 @@ autoloop run
         "reviewer": []
       }
     },
-    "docs": {"provider": "codex", "sandbox": "read-only", "mcp_allow": ["context7"]},
-    "audit": {"provider": "codex", "sandbox": "read-only", "mcp_allow": ["codebase-memory-mcp"]},
-    "offline": {"provider": "codex", "mcp_allow": []}
+    "docs": {"allowed_tools": ["Read","Grep","Glob"], "mcp_allow": ["context7"]},
+    "audit": {"allowed_tools": ["Read","Grep","Glob"], "mcp_allow": ["codebase-memory-mcp"]},
+    "offline": { "mcp_allow": []}
   }
 }
 ```
 
-- **队列角色**。同后端缺省继承父级 `mcp_allow`，都未设置时沿用 CLI 默认配置。显式 `[]` 排除所有可配置 MCP。升级旧项目时请检查空数组，它现在表示禁用。名单整表替换，跨后端不继承。
+- **队列角色**。同后端缺省继承父级 `mcp_allow`，都未设置时沿用 CLI 默认配置。显式 `[]` 排除所有可配置 MCP。升级旧项目时请检查空数组，它现在表示禁用。名单整表替换。
 - **CC 会话内助手**。主会话可见 `mcp_allow` 全集。设置 `subagent_mcp` 后，只有已配置模型的 `loop_*` 助手能按各自清单取得服务，没列出的助手无 MCP。助手清单只能选主名单里的服务器。检索与审查保留 Read、Grep、Glob，编码另有 Edit、Write、Bash。名单按服务器授权，含该服务器的全部工具，勿把有写能力的服务分给只读助手。
 - **Codex**。原生助手继承主会话的 MCP。需要不同名单时用独立的 `--agent docs`、`--agent audit` 等队列格，用 `--handoff` 传递结果。Codex 配置 `subagent_mcp` 会被拒绝。限定名单时要求命令为 `codex exec` 或无空格的可执行路径加 ` exec`，不接受 `extra_args`。驱动器只收窄 `codex mcp list --json` 列出的已启用服务，复查不一致或所需服务未启用会阻止发车。
 - **边界**。MCP 名单不限制 shell、内置工具、网络或验证命令。独立角色可减少主会话需要加载的服务，CC 会话内分配不会减少主会话的服务全集。驱动器不修改全局 MCP 配置。
 
 ### 跨角色交接
 
-在本节开头的混合配置中，下面两格依次由 Codex 和 Claude Code 执行。将验收命令换成项目实际使用的检查。
+下面两格在同一后端依次交给 worker 和 planner。将验收命令换成项目实际使用的检查。
 
 ```bash
 autoloop queue add --kind agent --agent worker --title "补配置测试" --brief "补充配置边界测试，结尾列出改动文件" --verify "go test ./..." impl
@@ -331,7 +335,7 @@ autoloop queue add --kind agent --agent planner --handoff impl --title "复核�
 autoloop status
 ```
 
-`--handoff` 只接收前面已入队、有验证命令且未待拆解的 run 或 agent 格。来源通过后，接手方会收到来源标题、验证命令、验证输出尾部和可用的回复摘要。交接可能跨供应商，请确认这些内容适合共享。未显式指定时不自动传递摘要。每格仍独立验收，队列会保护被引用的来源格。
+`--handoff` 只接收前面已入队、有验证命令且未待拆解的 run 或 agent 格。来源通过后，接手方会收到来源标题、验证命令、验证输出尾部和可用的回复摘要。请确认这些内容适合在角色间共享。未显式指定时不自动传递摘要。每格仍独立验收，队列会保护被引用的来源格。
 
 `status` 显示当前角色、执行器和配置的模型。`journal.jsonl` 的会话判级记录保留实际使用的 `role` 和 `provider`。旧队列可续跑，下次保存时去掉历史金额字段。旧流水、CLI 原始日志保持原样。
 

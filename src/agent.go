@@ -103,6 +103,9 @@ func extractUsage(m map[string]any) SessionUsage {
 // tools 是本次会话用过的工具名（去重、保序）供审计；usage 是会话 Token 用量；
 // logf 可为 nil（驱动器日志出口）。
 func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, lastFail string, selfExe string, logf func(string, ...any), runtimeNote string) (normalEnd bool, tail string, logPath string, tools []string, usage SessionUsage) {
+	if err := singleProvider(cfg); err != nil {
+		return false, err.Error(), "", nil, SessionUsage{}
+	}
 	if !RoleKnown(cfg, roleFor(cell)) {
 		return false, "unknown agent role: " + roleFor(cell), "", nil, SessionUsage{}
 	}

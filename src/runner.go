@@ -612,10 +612,7 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
-		return fmt.Errorf("workdir: %w", err)
-	}
-	release, err := AcquireLock(cfg.Workdir)
+	release, err := acquireInstance(cfg, cfgPath)
 	if err != nil {
 		return err
 	}

@@ -64,7 +64,11 @@ fi
 // 传输只作用于选中的 Codex 角色，禁止不受支持的配置与注入。
 func TestCodexTransport(t *testing.T) {
 	for _, mode := range []string{"https", "websocket", "auto"} {
-		cfg, err := LoadConfig(roleTestCfg(t, t.TempDir(), `,"agents":{"dev":{"provider":"codex","transport":"`+mode+`","transport_provider":"custom"}}`))
+		path := testConfigPath(t, t.TempDir())
+		if err := os.WriteFile(path, []byte(`{"workdir":".autoloop/state","binding":"b.md","shell":"sh","agent":{"provider":"codex"},"agents":{"dev":{"transport":"`+mode+`","transport_provider":"custom"}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(path)
 		if err != nil {
 			t.Fatal(err)
 		}

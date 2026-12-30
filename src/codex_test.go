@@ -8,16 +8,15 @@ import (
 	"testing"
 )
 
-// 混合角色｜Claude 底座、Codex 执行格和逐格模型｜参数隔离、中文走 stdin、统计缓存和工具。
+// 同后端角色｜Codex 底座、执行格和逐格模型｜参数隔离、中文走 stdin、统计缓存和工具。
 func TestCodexRole(t *testing.T) {
 	cfg, exe := fakeEnv(t, `{"type":"thread.started"}
 {"type":"item.started","item":{"type":"command_execution"}}
 {"type":"item.completed","item":{"type":"command_execution"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"交付"}}
 {"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":4,"output_tokens":5}}`, "0")
-	cfg.Agent.Model = "claude-model"
-	cfg.Agent.ExtraArgs = []string{"--claude-only"}
-	cfg.Agents = map[string]*rawAgent{"coder": {Provider: strPtr("codex"), Cmd: strPtr(cfg.Agent.Cmd + " exec")}}
+	cfg.Agent = AgentCfg{Provider: "codex", Cmd: cfg.Agent.Cmd + " exec", Sandbox: "workspace-write", Model: "base-model"}
+	cfg.Agents = map[string]*rawAgent{"coder": {Model: strPtr("coder-model")}}
 	cell := agentCell()
 	cell.Agent = "coder"
 	cell.Model = "test-model"
@@ -58,10 +57,10 @@ func TestCodexInit(t *testing.T) {
 	}
 }
 
-// 真实驱动器混跑｜Claude 规划和首格、Codex 次格｜按顺序验收两个产物。
-func TestE2ECodexMixedQueue(t *testing.T) {
+// 同后端交接｜Claude 两个角色｜按顺序验收两个产物。
+func TestE2ESingleProviderHandoff(t *testing.T) {
 	bin := buildDriver(t)
-	path, wd, root := e2eEnv(t, `, "agents":{"coder":{"provider":"codex","cmd":"./fake-codex exec"}}`)
+	path, wd, root := e2eEnv(t, `, "agents":{"coder":{"provider":"claude","cmd":"./fake-reviewer"}}`)
 	if err := os.WriteFile(filepath.Join(root, "fake-claude"), []byte(`#!/bin/sh
 if grep -q 第一格; then touch first; fi
 echo '{"type":"result","result":"CC交接摘要"}'
@@ -70,17 +69,16 @@ echo '{"type":"result","result":"CC交接摘要"}'
 	}
 	script := `#!/bin/sh
 set -e
-test "$1" = exec
-test "$2" = --json
+
 test -f first
 cat > received
 grep -q 第二格 received
 grep -q CC交接摘要 received
 grep -q 验证证据 received
 touch second
-echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":3}}'
+echo '{"type":"result","result":"ok"}'
 `
-	if err := os.WriteFile(filepath.Join(root, "fake-codex"), []byte(script), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "fake-reviewer"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	writeQueue(t, wd, []*Cell{
@@ -102,7 +100,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":3}}'
 		t.Fatalf("exit=%d journal=%v", code, journalCounts(t, wd))
 	}
 	jr, err := os.ReadFile(filepath.Join(wd, "journal.jsonl"))
-	if err != nil || !strings.Contains(string(jr), `"role":"coder","provider":"codex"`) || !strings.Contains(string(jr), `"role":"worker","provider":"claude"`) {
+	if err != nil || !strings.Contains(string(jr), `"role":"coder","provider":"claude"`) || !strings.Contains(string(jr), `"role":"worker","provider":"claude"`) {
 		t.Fatalf("%s %v", jr, err)
 	}
 }
@@ -110,7 +108,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":3}}'
 // 角色配置｜切换后端或误用专属参数｜缺省模型隔离，错误在启动前报告。
 func TestCodexConfig(t *testing.T) {
 	dir := t.TempDir()
-	cfg, err := LoadConfig(roleTestCfg(t, dir, `, "agents":{"planner":{"provider":"codex","sandbox":"read-only"}}`))
+	cfg, err := loadConfig(roleTestCfg(t, dir, `, "agents":{"planner":{"provider":"codex","sandbox":"read-only"}}`), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +116,8 @@ func TestCodexConfig(t *testing.T) {
 	if a.Model != "" || a.Cmd != "codex exec" || a.Sandbox != "read-only" || a.PermissionMode != "" {
 		t.Fatal(a)
 	}
-	if _, err := LoadConfig(roleTestCfg(t, dir, `, "max_cost_usd":1,"agents":{"coder":{"provider":"codex"}}`)); err != nil {
-		t.Fatal(err)
+	if _, err := LoadConfig(roleTestCfg(t, dir, `, "max_cost_usd":1,"agents":{"coder":{"provider":"codex"}}`)); err == nil {
+		t.Fatal("mixed providers accepted")
 	}
 	for _, extra := range []string{`"provider":"unknown"`, `"provider":"codex","sandbox":"danger-full-access"`, `"provider":"codex","max_turns":5`, `"provider":"codex","subagent_mcp":{"lookup":["x"]}`, `"sandbox":"read-only"`} {
 		if _, err := LoadConfig(roleTestCfg(t, dir, `, "agents":{"coder":{`+extra+`}}`)); err == nil || !strings.Contains(err.Error(), "agents.coder") {

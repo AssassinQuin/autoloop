@@ -235,7 +235,7 @@ func cmdQueue(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("queue: need list|add|rm")
 	}
-	cfg, err := LoadConfig(cfgPath)
+	cfg, err := loadConfig(cfgPath, args[0] == "list")
 	if err != nil {
 		return err
 	}
@@ -357,8 +357,13 @@ func cmdStatus(args []string) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("usage: status [--models]")
 	}
-	cfg, err := LoadConfig(cfgPath)
+	cfg, err := loadConfig(cfgPath, true)
 	if err != nil {
+		if root, e := configRoot(cfgPath); e == nil {
+			if active, _ := activeInstance(root); active != nil {
+				fmt.Printf("项目当前实例：%s\n", active)
+			}
+		}
 		return err
 	}
 	queuePath := filepath.Join(cfg.Workdir, "queue.json")
@@ -372,6 +377,20 @@ func cmdStatus(args []string) error {
 	}
 	r := &runner{cfg: cfg, queue: q, workdir: cfg.Workdir}
 	fmt.Printf("AutoLoop %s · %s\n", driverVersion, driverHash)
+	if err := singleProvider(cfg); err != nil {
+		fmt.Println("禁止启动：", err)
+	}
+	active, err := activeInstance(cfg.Root)
+	if err != nil {
+		return err
+	}
+	if active != nil {
+		fmt.Printf("项目当前实例：%s\n", active)
+		if !matchesInstance(active, cfg, cfgPath) {
+			fmt.Println("以下仅为所选配置的队列，并非当前运行的实例。")
+		}
+	}
+
 	if q.Goal == nil && cfg.Goal == nil {
 		if cfg.MinWindow > 0 {
 			fmt.Printf("队列自动补格 · 窗口 %d\n", cfg.MinWindow)
@@ -391,7 +410,7 @@ func cmdStatus(args []string) error {
 			fmt.Printf("锁：%s\n", strings.TrimSpace(string(data)))
 		}
 	} else {
-		fmt.Println("锁：无（驱动器未在跑）")
+		fmt.Println("当前工作目录锁：无")
 	}
 	if cfg.Admit != nil {
 		fmt.Printf("机器守护：%s（间隔 %ds，最长等 %ds）\n", cfg.Admit.Cmd, cfg.Admit.IntervalSec, cfg.Admit.MaxWaitSec)
@@ -430,9 +449,16 @@ func cmdStatus(args []string) error {
 }
 
 func cmdStop(args []string) error {
-	cfg, err := LoadConfig(cfgPath)
+	cfg, err := loadConfig(cfgPath, true)
 	if err != nil {
 		return err
+	}
+	active, err := activeInstance(cfg.Root)
+	if err != nil {
+		return err
+	}
+	if !matchesInstance(active, cfg, cfgPath) {
+		return fmt.Errorf("所选配置与当前实例不匹配：%s。请使用对应配置 -c 指定，未写 STOP", active)
 	}
 	if err := os.MkdirAll(cfg.Workdir, 0o755); err != nil {
 		return err

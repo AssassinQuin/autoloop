@@ -9,11 +9,11 @@ import (
 	"testing"
 )
 
-// 分层与重试｜同一角色经历基础设施失败、验收失败、显式覆盖｜只按验证重试计数升级，跨后端不继承模型。
+// 分层与重试｜同一角色经历基础设施失败、验收失败、显式覆盖｜只按验证重试计数升级，同后端规划角色能独立关闭重试升级和助手。
 func TestModelRouting(t *testing.T) {
 	p := roleTestCfg(t, t.TempDir(), `, "agents":{
  "worker":{"model":"sonnet","retry_model":"opus","subagent_models":{"lookup":"haiku","reviewer":"sonnet"}},
- "planner":{"provider":"codex","model":"codex-plan"}}`)
+ "planner":{"model":"plan-model","retry_model":"","subagent_models":{}}}`)
 	cfg, err := LoadConfig(p)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestModelRouting(t *testing.T) {
 	}
 	cfg.Agent.SubagentModels = map[string]string{"lookup": "haiku"}
 	cfg.Agent.RetryModel = "opus"
-	if a := effectiveAgent(cfg, &Cell{Kind: "plan", Retries: 1}); a.Model != "codex-plan" || len(a.SubagentModels) != 0 {
+	if a := effectiveAgent(cfg, &Cell{Kind: "plan", Retries: 1}); a.Model != "plan-model" || len(a.SubagentModels) != 0 {
 		t.Fatal(a)
 	}
 }
