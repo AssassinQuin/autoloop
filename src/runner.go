@@ -14,6 +14,8 @@ import (
 // runner 持有一轮 run 的全部状态。queue 之外的字段不入盘（重启归零是可接受的口径：
 // 连续 infra 计数跨重启清零意味着重启本身就证明了进程断过一次）。
 type runner struct {
+	supervised       bool
+	decisionRequired bool
 	cfg              Config
 	queue            *Queue
 	workdir          string
@@ -115,6 +117,7 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		cell.Retries++
 		if cell.Retries > r.cfg.MaxRetries {
 			cell.Status = "blocked"
+			cell.Note = note
 			r.journal(cell, "cell-red", note, oc.tools, oc.usage)
 			return "max_retries"
 		}
@@ -122,12 +125,12 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 		cell.Note = note
 	case "infra":
 		r.consecutiveInfra++
+		cell.Note = note
 		cell.Status = "pending" // 退回队列，重试数不动——机器问题不烧格子额度
 		if r.consecutiveInfra >= 2 {
 			r.journal(cell, "infra", note, oc.tools, oc.usage)
 			return "infra-2"
 		}
-		cell.Note = note
 	case "deferred":
 		cell.Status = "deferred"
 		cell.Note = oc.tail
@@ -193,24 +196,33 @@ func (r *runner) stopFilePresent() string {
 	return ""
 }
 
-// runStopIf 格子做完后的停机检查：退出 0 即停；起不来或非 0 都继续（停机从保守）。
-func (r *runner) runStopIf(ctx context.Context, cell *Cell) string {
+// 监督模式只把退出 1 当作明确的继续信号。旧脚本保留非零继续的语义。
+func (r *runner) runStopIf(ctx context.Context, cell *Cell) (string, string) {
 	if cell.StopIf == "" {
-		return ""
+		return "", ""
 	}
 	shell, err := ResolveShell(r.cfg.Shell)
 	if err != nil {
-		return ""
+		if r.supervised {
+			return "stop-check-error", err.Error()
+		}
+		return "", ""
 	}
 	root := r.cfg.Root
 	if root == "" {
 		root = "."
 	}
-	_, code, _, _ := RunViaShellCtx(ctx, shell, cell.StopIf, root, envSlice(r.cfg.Env), 300*time.Second)
-	if code == 0 {
-		return "stop_if"
+	out, code, timeout, err := RunViaShellCtx(ctx, shell, cell.StopIf, root, envSlice(r.cfg.Env), 300*time.Second)
+	if ctx.Err() != nil {
+		return "", ""
 	}
-	return ""
+	if r.supervised && (err != nil || timeout || code < 0 || code > 1) {
+		return "stop-check-error", fmt.Sprintf("stop_if 检查异常 exit=%d timeout=%t err=%v %s", code, timeout, err, clipEvidence(string(out)))
+	}
+	if code == 0 {
+		return "stop_if", "stop_if 对格子 " + cell.ID + " 返回 0"
+	}
+	return "", ""
 }
 
 // needsRefill 活格不足窗口线、没有开着口的补格格、且上一格补格没有落空。
@@ -412,28 +424,6 @@ func (r *runner) journalTail(n int) string {
 	return lastLines(string(data), n)
 }
 
-// needsAttention 任何停机的落盘记录：原因 + 面板 + 最近流水 + 日志路径。
-// 停机同时发 stopped 通知；通知失败不停机。
-func (r *runner) needsAttention(reason, detail string) {
-	r.sendNotify(NotifyEvent{Event: "stopped", Reason: reason, Detail: detail,
-		InputTokens: r.queue.InputTokens, OutputTokens: r.queue.OutputTokens})
-	var b strings.Builder
-	fmt.Fprintf(&b, "# NEEDS-ATTENTION\n\n原因：%s\n\n%s\n\n", reason, detail)
-	b.WriteString(r.renderPanel())
-	b.WriteString("\n\n流水尾部：\n")
-	if data, err := os.ReadFile(filepath.Join(r.workdir, "journal.jsonl")); err == nil {
-		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-		if len(lines) > 5 {
-			lines = lines[len(lines)-5:]
-		}
-		for _, ln := range lines {
-			b.WriteString("- " + ln + "\n")
-		}
-	}
-	fmt.Fprintf(&b, "\n日志目录：%s\n", filepath.Join(r.workdir, "logs"))
-	_ = os.WriteFile(filepath.Join(r.workdir, "NEEDS-ATTENTION.md"), []byte(b.String()), 0o644)
-}
-
 // renderPanel 面板文本（status 与 NEEDS-ATTENTION 共用）。
 func (r *runner) renderPanel() string {
 	var b strings.Builder
@@ -525,7 +515,7 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 		if _, err := os.Stat(giveupPath); err == nil && cell.Kind != "retro" && cell.Kind != "plan" {
 			gv, _ := os.ReadFile(giveupPath)
 			kind := "giveup"
-			if normalEnd && r.canDefer(ctx, cell) {
+			if normalEnd && !r.supervised && r.canDefer(ctx, cell) {
 				kind = "deferred"
 			}
 			return outcome{kind: kind, tail: "giveup file present: " + clipEvidence(string(gv)), logPath: logPath, tools: tools, usage: usage}
@@ -595,9 +585,9 @@ func lastFailNote(cell *Cell) string {
 }
 
 // Run 是 run 子命令的入口：装载、锁、守护、主循环。
-func Run(ctx context.Context, cfgPath string) error { return runObjective(ctx, cfgPath, "") }
+func Run(ctx context.Context, cfgPath string) error { return runObjective(ctx, cfgPath, "", false) }
 
-func runObjective(ctx context.Context, cfgPath, objective string) error {
+func runObjective(ctx context.Context, cfgPath, objective string, supervised bool) (runErr error) {
 	cfg, err := LoadConfig(cfgPath)
 	if err != nil {
 		return err
@@ -631,9 +621,14 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 	if bad := unknownRoles(cfg, queue); len(bad) > 0 {
 		return fmt.Errorf("unknown agent role(s) in queue: %s", strings.Join(bad, ", "))
 	}
-	r := &runner{cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
+	r := &runner{supervised: supervised, cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
 		fmt.Println(stampLog(f, a...))
 	}}
+	defer func() {
+		if supervised && r.decisionRequired {
+			runErr = errDecisionRequired
+		}
+	}()
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		r.cfgAbsPath = abs
 	}
@@ -670,6 +665,10 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 		// 格边界热重载安全键：运行中改 autoloop.json 下一格生效，不再需要停→改→发车
 		if r.cfg.Goal == nil {
 			if err := reloadHot(&r.cfg, r.cfgAbsPath); err != nil {
+				if supervised && ctx.Err() == nil && r.stopFilePresent() == "" {
+					r.needsAttention("config-reload", err.Error())
+					return err
+				}
 				r.logf("config hot-reload skipped, keeping previous values: %v", err)
 			}
 		}
@@ -691,7 +690,12 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 		}
 		if bid := r.queue.BlockedHead(); bid != "" {
 			// 不跳格跨重启同样成立：队首 blocked 就停，等人处理，不绕过去跑后面的格
-			r.needsAttention("blocked-head", "队首格 "+bid+" 处于 blocked——处理（改回 pending 或删格）后再发车")
+			for _, c := range r.queue.Cells {
+				if c.ID == bid {
+					r.stopWithEvidence("blocked-head", c.Note, c, "")
+					break
+				}
+			}
 			return nil
 		}
 		// 机器守护：每轮开头都跑——启动时跑一次，挡不住格与格之间机器变红。
@@ -702,6 +706,9 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 					r.sendReport()
 				}
 			}); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
 				r.needsAttention("machine-guard", "admit did not pass: "+err.Error())
 				return err
 			}
@@ -755,9 +762,9 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 		isSession := cell.Kind == "agent" || cell.Kind == "refill" || cell.Kind == "retro" || cell.Kind == "plan"
 		if r.cfg.Goal == nil {
 			if err := r.reloadMerged(queuePath, cell.ID); err != nil {
-				if isSession {
+				if isSession || supervised {
 					// 盘上状态可疑（写坏/被清）时停机——拿内存态覆盖会把补的格一起抹掉
-					r.needsAttention("queue-reload", "格子跑完后重读队列失败："+err.Error())
+					r.stopWithEvidence("queue-reload", "格子跑完后重读队列失败："+err.Error(), cell, oc.logPath)
 					return err
 				}
 				if r.logf != nil {
@@ -818,12 +825,12 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 			return err
 		}
 		if stop != "" {
-			r.needsAttention(stop, "格子 "+cell.ID+" 的结论触发了停机规则")
+			r.stopWithEvidence(stop, clipEvidence(oc.tail), cell, oc.logPath)
 			return nil
 		}
 		if cell.Status == "done" {
-			if reason := r.runStopIf(ctx, cell); reason != "" {
-				r.needsAttention(reason, "stop_if 对格子 "+cell.ID+" 返回 0")
+			if reason, detail := r.runStopIf(ctx, cell); reason != "" {
+				r.stopWithEvidence(reason, detail, cell, oc.logPath)
 				return nil
 			}
 		}

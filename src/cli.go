@@ -34,12 +34,22 @@ func newFlagSet(name string) *flag.FlagSet {
 // cmdRun 进主循环（SIGINT/SIGTERM 经 NotifyContext 进 ctx——
 // 在跑的格子的整组子进程被杀掉，格子退回 pending，不烧重试）。
 func cmdRun(args []string) error {
+	supervised := len(args) > 0 && args[0] == "--supervised"
+	if supervised {
+		args = args[1:]
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(args) > 1 || len(args) == 1 && (strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-")) {
-		return fmt.Errorf("usage: run [objective]")
+		return fmt.Errorf("usage: run [--supervised] [objective]")
 	}
-	return runObjective(ctx, cfgPath, strings.Join(args, ""))
+	err := runObjective(ctx, cfgPath, strings.Join(args, ""), supervised)
+	if supervised && err != nil && err != errDecisionRequired {
+		// 启动失败时配置或锁可能不可用，不触碰其他实例的现场。
+		emitDecision(NotifyEvent{Event: "stopped", Reason: "startup", ConfigPath: cfgPath, Detail: err.Error(), DecisionRequired: true, Question: decisionQuestion("startup"), NotifyStatus: "not_attempted"})
+		return errDecisionRequired
+	}
+	return err
 }
 
 func cmdValidate(args []string) error {

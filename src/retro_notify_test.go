@@ -300,3 +300,65 @@ func TestWaitAdmitRoundCallback(t *testing.T) {
 		t.Fatal("round callback should fire while waiting")
 	}
 }
+
+func TestSupervisedDecision(t *testing.T) {
+	bin := buildDriver(t)
+	for _, tc := range []struct{ notify, want string }{
+		{"", "unconfigured"},
+		{"exit 9", "failed"},
+		{"test -s .autoloop/state/workdir/NEEDS-ATTENTION.md && cat > event", "command_ok"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			path, wd, root := e2eEnv(t, `, "max_retries":1, "notify":"`+tc.notify+`"`)
+			writeQueue(t, wd, []*Cell{{ID: "bad", Title: "权限", Kind: "run", Cmd: "true", Verify: "echo missing-contract; exit 1", Status: "pending"}, {ID: "later", Kind: "run", Cmd: "touch unexpected", Verify: "true", Status: "pending"}})
+			code, out := cliRun(t, bin, "-c", path, "run", "--supervised")
+			_, raw, ok := strings.Cut(out, "AUTOLOOP_DECISION_REQUIRED ")
+			var e map[string]any
+			if code != 3 || !ok || json.Unmarshal([]byte(strings.Split(raw, "\n")[0]), &e) != nil || e["reason"] != "max_retries" || e["cell_id"] != "bad" || e["notify_status"] != tc.want || e["question"] == nil || !strings.Contains(out, "missing-contract") {
+				t.Fatalf("code=%d %s", code, out)
+			}
+			if q := readQueue(t, wd); q.Cells[0].Status != "blocked" || q.Cells[1].Status != "pending" {
+				t.Fatal("advanced after escalation")
+			}
+			if tc.want == "command_ok" {
+				data, err := os.ReadFile(filepath.Join(root, "event"))
+				if err != nil || !strings.Contains(string(data), `"decision_required":true`) {
+					t.Fatalf("%v %s", err, data)
+				}
+			}
+		})
+	}
+}
+
+func TestSupervisedRoutineStop(t *testing.T) {
+	bin := buildDriver(t)
+	path, wd, _ := e2eEnv(t, "")
+	writeQueue(t, wd, []*Cell{{ID: "ok", Kind: "run", Cmd: "true", Verify: "true", StopIf: "true", Status: "pending"}})
+	if code, out := cliRun(t, bin, "-c", path, "run", "--supervised"); code != 0 || strings.Contains(out, "AUTOLOOP_DECISION_REQUIRED") {
+		t.Fatalf("%d %s", code, out)
+	}
+}
+
+func TestSupervisedStartupAndGiveup(t *testing.T) {
+	bin := buildDriver(t)
+	path, wd, root := e2eEnv(t, "")
+	if code, out := cliRun(t, bin, "-c", path+"-missing", "run", "--supervised"); code != 3 || !strings.Contains(out, `"reason":"startup"`) {
+		t.Fatalf("%d %s", code, out)
+	}
+	script := `#!/bin/sh
+cat >/dev/null
+echo '缺少接口契约，请裁决' > .autoloop/state/workdir/GIVEUP-api.md
+echo '{"type":"result","result":"blocked"}'
+`
+	if err := os.WriteFile(filepath.Join(root, "fake-claude"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeQueue(t, wd, []*Cell{{ID: "api", Title: "API", Kind: "agent", Brief: "b", Verify: "touch unexpected", Status: "pending"}})
+	code, out := cliRun(t, bin, "-c", path, "run", "--supervised")
+	if code != 3 || !strings.Contains(out, `"reason":"giveup"`) || !strings.Contains(out, "缺少接口契约") || strings.Count(out, "AUTOLOOP_DECISION_REQUIRED ") != 1 {
+		t.Fatalf("%d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, "unexpected")); !os.IsNotExist(err) {
+		t.Fatal("verification ran after GIVEUP")
+	}
+}

@@ -195,15 +195,20 @@ func TestBudgetAndStopFile(t *testing.T) {
 func TestStopIfDecides(t *testing.T) {
 	r := testRunner(t)
 	cell := &Cell{ID: "s1", StopIf: "exit 0"}
-	if stop := r.runStopIf(context.Background(), cell); stop != "stop_if" {
+	if stop, _ := r.runStopIf(context.Background(), cell); stop != "stop_if" {
 		t.Fatalf("stop_if exit 0 should stop: %q", stop)
 	}
 	cell.StopIf = "exit 1"
-	if stop := r.runStopIf(context.Background(), cell); stop != "" {
+	if stop, _ := r.runStopIf(context.Background(), cell); stop != "" {
 		t.Fatalf("stop_if exit 1 should continue: %q", stop)
 	}
+	r.supervised = true
+	cell.StopIf = "echo broken; exit 2"
+	if stop, detail := r.runStopIf(context.Background(), cell); stop != "stop-check-error" || !strings.Contains(detail, "broken") {
+		t.Fatalf("%q %q", stop, detail)
+	}
 	cell.StopIf = ""
-	if stop := r.runStopIf(context.Background(), cell); stop != "" {
+	if stop, _ := r.runStopIf(context.Background(), cell); stop != "" {
 		t.Fatalf("no stop_if should continue: %q", stop)
 	}
 }

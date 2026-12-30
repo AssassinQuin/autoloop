@@ -38,6 +38,8 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **agent 角色注册表（§19）**：`agents` 段角色名 → `agent` 段稀疏覆盖 + 可选 `rules_file` 角色专用纪律册。格子 `agent` 字段（`--agent`）指定角色，未写按 kind 缺省（run/agent→worker，refill/retro/plan→planner）；生效参数 = agent 底座 + 同后端角色覆盖（`effectiveAgent`/`resolveRulesPath`，`agent.go`）。未知角色在入队、启动和发车时检查。显式 `--handoff <前格ID>` 只在来源验收通过后传递证据，详见 §19。
 
+**主对话裁决**。插件使用 `run --supervised` 并保持结果通道。退出 3 或收到 `AUTOLOOP_DECISION_REQUIRED` 时由发起对话核实和裁决，不自动续跑。普通 run 保持历史退出码。见设计 §16。
+
 **通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。项目用它接系统通知、webhook 或每事件点的 git 自动同步（脚本放各项目 workdir，不入库）。
 
 **配置热重载**：主循环每格边界重读 autoloop.json 合安全键（verify 上限/复盘节奏/agents/mcp_allow/subagent_mcp），运行中改配置下一格生效，不再需要停→改→发车；启动期绑定键不热载，解析失败保留旧值。
