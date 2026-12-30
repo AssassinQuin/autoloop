@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目
 
-autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格启动独立 CLI 进程，Codex 在同次运行内可续接同一开发任务；**一格是否完成只由该格声明的验证命令判定**，模型没有任何入口把格子标成完成。单一 Go 静态二进制，零第三方依赖。
+只有用户明确点名要求用 AutoLoop 执行或续跑时才启动。首次或约定变化时按 skills/autoloop/SKILL.md 展示项目规范、用户偏好来源和实例，用户确认后才执行 confirm，原样续跑沿用。
+
+autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格启动独立 CLI 进程，Codex 在同次运行内可续接同一开发任务；**交付必须通过配置的质量检查和任务验收**，模型没有任何入口把格子标成完成。单一 Go 静态二进制，零第三方依赖。
 
 设计的唯一权威是 `docs/design.md`（20 节，含已裁决事项 §12 与来源）；改行为先对文档，文档没有的先问负责人再动代码。
 
@@ -42,7 +44,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。项目用它接系统通知、webhook 或每事件点的 git 自动同步（脚本放各项目 workdir，不入库）。
 
-**配置热重载**：主循环每格边界重读 autoloop.json 合安全键（verify 上限/复盘节奏/agents/mcp_allow/subagent_mcp），运行中改配置下一格生效，不再需要停→改→发车；启动期绑定键不热载，解析失败保留旧值。
+格边界核对已确认的配置和规范，变更后暂停等待新确认。报告频率可热改。
 
 **锁与停机**：`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。
 

@@ -75,7 +75,7 @@ autoloop/
   .claude-plugin/plugin.json
   .claude-plugin/marketplace.json      本地 marketplace，供 /plugin marketplace add 与 install
   dist/autoloop/bin/                    五个平台原生程序，名称见 README
-  skills/autoloop/SKILL.md              薄 skill：负责人说「自主模式」时模型做什么
+  skills/autoloop/SKILL.md              薄 skill：负责人点名用 AutoLoop 执行时的操作流程
   rules.md                              公共与按职责选取的规则
   scripts/build/                        Go 构建和发布一致性校验
   src/                                  Go 模块与测试
@@ -85,7 +85,13 @@ autoloop/
 
 ## 7. 驱动器
 
-命令八个：`version`、`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省当前目录的 `autoloop.json`。
+命令包括 `review`、`confirm`、`version`、`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省 `.autoloop/config/autoloop.json`。
+
+**项目约定**
+
+init 生成草案，review 只读取并展示。主对话补充相关项目实例与用户偏好来源，收到明确确认才用 confirm 记录工作目录内的 approval.id。编号覆盖有效配置（报告频率除外）、目标或普通任务定义、绑定、内置和发行规则、根目录 AGENTS.md、CLAUDE.md、coding-rules.md、CONTRIBUTING.md、standards_files 和全局及角色规则。执行进度和目标模式生成的阶段不参与计算。普通队列任务增删会改变下次启动的编号。
+
+run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预检先于基线和任务。监督模式开发者末行 AUTOLOOP_CHECKS JSON 必含 goal、code、comments、docs、tests、process 的具体证据，缺项按失败处理。quality_checks 按键排序，每项写入 journal，阻止未通过检查的交付。规划和审阅沿用各自协议。
 
 **`run` 的主循环**
 
@@ -154,12 +160,12 @@ autoloop/
 
 ## 10. skill
 
-`skills/autoloop/SKILL.md` 只在负责人说「自主模式」「自主循环」「继续跑」时触发，步骤固定：
+`skills/autoloop/SKILL.md` 只在负责人明确要求使用 AutoLoop 执行或续跑时启动，步骤固定：
 
 1. 没有配置和绑定文件就先补出来。
-2. `autoloop preflight`，缺一不发。
+2. 根据项目与偏好起草约定，核对预检和质量检查。
 3. 从项目路线写首批任务进队列，默认只执行已排任务，每格带验证命令。
-4. 用 `autoloop run --supervised` 启动并验证日志推进，保持结果通道。
+4. 排队后执行 review，按上述流程确认并 validate，再用 `autoloop run --supervised` 启动并验证日志推进，保持结果通道。
 5. 主对话接收异常并裁决，正常完成后核实面板与验收结果。
 
 ## 11. Windows 上必须做到的
@@ -205,7 +211,7 @@ autoloop/
 21. verify 红因显性化：超时红记 `verify timeout (limit X)`，与退出码红区分——裸 exit=-1 与真失败同码曾把可配性问题伪装成普通红格，三连红才挖出根因。（2026-12-29 流程复盘裁决）
 22. 运行参数快照进每格提示词：verify 上限、角色与执行器、驱动器版本与 commit 随提示词注入——格子判断红因与预算、确认「哪份二进制在跑」以发车时点参数为准，不凭过期 journal 认知行动（attempt-4 凭旧认知 giveup 实证）。（2026-12-29 流程复盘裁决）
 24. 运行中二进制被换=提示档：格边界对一次文件身份（size+mtime），发现被换只播报（日志 + notify 事件 `binary-swapped`），同一份新文件只播一次；不自重启（Windows 无 exec、无人值守自重启失败=循环断），停机后下次 run 生效。自重启档等真实出现「跨天长跑必须无缝吃新版」需求再议。（负责人 2026-12-29 指令「做①提示档」）
-23. 配置热重载：格边界重读 autoloop.json 的安全键（verify 上限/复盘节奏/复盘上限/补格窗口/通知/agents 注册表/mcp_allow/subagent_mcp），启动期绑定键（cmd/workdir/binding/权限模式）不热载；解析失败保留旧值记驱动器日志，不停机。角色校验仍由 spawn 时检查兜底。（2026-12-29 流程复盘裁决）
+23. 运行中报告频率可热改，执行规范变化时停下重新确认。
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 
@@ -338,7 +344,7 @@ Codex 通过 stdin 接收提示词。只解析 stdout JSONL，正常结束要求
 
 - **格子 → 角色**：格子 `agent` 字段（`queue add --agent <角色>`）优先；未写按 kind 取内置缺省——run/agent → `worker`，refill/retro/plan → `planner`。`worker`/`planner` 是内置角色名：不配=纯回落，配了=覆盖内置行为。
 - **同后端生效参数** = `agent` 段为底座、`agents[角色]` 稀疏覆盖。模型优先级：格子 `model` > 验收重试 `retry_model` > 角色 `model` > `agent.model`。§18 的模型分层（worker/planner）就配在这里，是同一机制的内置角色用法——不再有独立的 `team` 段（已退役，写了报未知键）。
-- **角色专用纪律册**：`rules_file` 配了就给该角色注入自己的规则全文（代码角色的工程纪律、文档角色的文风纪律各自一册），未配沿用全局。相对路径以配置目录为基准。
+- 角色 rules_file 与公共、项目和全局约束叠加。相对路径以项目根为基准。
 - **校验**：`Run` 启动对整条队列核角色存在（内置 worker/planner 恒有效），未知角色拒绝启动并报出格 id；`queue add --agent` 同一口径当场拒。
 - 角色怎么划（coder/docs/infra/reviewer…）是项目自己的事——驱动器只管解析、覆盖与分发，不做角色语义。真实循环的分析结论：基础设施探查类格值得配低轮数+便宜模型（结论是读数不是产物），代码生成类格配强模型+全工具，文档收口类格配中档模型+专用纪律册。
 

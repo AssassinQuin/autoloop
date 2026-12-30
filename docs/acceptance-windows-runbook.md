@@ -18,7 +18,7 @@
 | Git for Windows | `bash --version` | 有版本行 |
 | Claude Code CLI 已装已登录 | `claude -p --version` | 打印版本号（如 `2.x.x (Claude Code)`），退出码 0 |
 | 插件已安装 | `/plugin` 界面里 autoloop 为 enabled | — |
-| 驱动器 exe 在手 | 从插件安装目录（或拷贝过来的 `dist/autoloop/bin/`）找到 `autoloop.exe` | `./autoloop.exe` 无参数运行打印 usage：`usage: autoloop [-c <config>] validate|preflight|queue|run|status|stop` |
+| 驱动器 exe 在手 | 从插件安装目录（或拷贝过来的 `dist/autoloop/bin/`）找到 `autoloop.exe` | `./autoloop.exe` 无参数运行打印 usage：`usage: autoloop [-c <config>] init|review|confirm|validate|preflight|queue|run|status|stop|version` |
 
 ```bash
 mkdir -p ~/autoloop-smoke/evidence && cd ~/autoloop-smoke
@@ -122,7 +122,7 @@ validate: all checks passed
 
 ### 目的
 
-驱动器最短闭环实测：`queue add` 两格（run 类，验证命令用 `grep` 核文件）→ `run` → 两格按序完成 → 队列排空正常收摊。
+驱动器最短闭环实测：`queue add` 两格（run 类，验证命令用 `grep` 核文件）→ `review` → 用户确认后 `confirm` → `run` → 两格按序完成 → 队列排空正常收摊。
 
 ### 前置
 
@@ -144,6 +144,9 @@ cd ~/autoloop-smoke
   -title '冒烟格 2：写文件' smoke-2
 
 ./autoloop.exe -c .autoloop/config/autoloop.json queue list | tee evidence/02-queue-list-before.txt
+./autoloop.exe -c .autoloop/config/autoloop.json review
+# 核对本轮配置、规则与任务，用户确认后替换 REVIEW_ID
+./autoloop.exe -c .autoloop/config/autoloop.json confirm REVIEW_ID
 ./autoloop.exe -c .autoloop/config/autoloop.json run 2>&1 | tee evidence/02-run.txt
 ./autoloop.exe -c .autoloop/config/autoloop.json queue list | tee evidence/02-queue-list-after.txt
 cat .autoloop/state/smoke-1.txt .autoloop/state/smoke-2.txt | tee evidence/02-cell-files.txt
@@ -200,6 +203,9 @@ cd ~/autoloop-smoke && mkdir -p .autoloop/config .autoloop/state
   -title '等待 ≥2 小时后收尾并核时延' after-wait
 
 # 后台发车（Git Bash）
+./autoloop.exe -c .autoloop/config/autoloop.json review
+# 核对本轮配置、规则与任务，用户确认后替换 REVIEW_ID
+./autoloop.exe -c .autoloop/config/autoloop.json confirm REVIEW_ID
 nohup ./autoloop.exe -c .autoloop/config/autoloop.json run >> .autoloop/state/driver.log 2>&1 &
 ```
 
@@ -359,6 +365,9 @@ CACHE_BIN="<上一步得到的 cache 里 bin 目录的 Windows 路径，正斜�
   -cmd 'sleep 600' -timeout 900 \
   -verify 'test -f .autoloop/state/never-fails' -title '慢格 2' lock-2
 touch .autoloop/state/never-fails
+"$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/.autoloop/config/autoloop.json" review
+# 核对本轮配置、规则与任务，用户确认后替换 REVIEW_ID
+"$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/.autoloop/config/autoloop.json" confirm REVIEW_ID
 nohup "$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/.autoloop/config/autoloop.json" run >> .autoloop/state/driver.log 2>&1 &
 ```
 

@@ -1,5 +1,5 @@
 // autoloop 驱动器入口：子命令分发与全局 -c 配置旗标。
-// 子命令集：init | validate | preflight | queue | run | status | stop | version。
+// 子命令集：init | review | confirm | validate | preflight | queue | run | status | stop | version。
 package main
 
 import (
@@ -43,6 +43,8 @@ func main() {
 	switch args[0] {
 	case "init":
 		err = cmdInit(args[1:])
+	case "review", "confirm":
+		err = cmdApproval(args[0], args[1:])
 	case "validate":
 		err = cmdValidate(args[1:])
 	case "preflight":
@@ -82,5 +84,5 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: autoloop [-c <config>] init|validate|preflight|queue|run|status|stop|version")
+	fmt.Fprintln(os.Stderr, "usage: autoloop [-c <config>] init|review|confirm|validate|preflight|queue|run|status|stop|version")
 }

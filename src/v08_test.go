@@ -22,6 +22,7 @@ func TestQuickGoalRun(t *testing.T) {
 	cli(true, "init", "--provider", "codex", "--verify", "echo ok >> calls")
 	before, _ := os.ReadFile(path)
 	cli(false, "run")
+	confirmTestPlan(t, bin, path, "完成登录")
 	cli(true, "run", "完成登录")
 	cli(true, "run")
 	cli(false, "run", "其他目标")

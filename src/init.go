@@ -28,6 +28,7 @@ var agentTemplateDir = func(selfExe string) string {
 
 func cmdInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	preferences := fs.String("preferences", "", "项目偏好及来源摘要（不含敏感信息）")
 	objective := fs.String("goal", "", "目标模式的固定目标")
 	verify := fs.String("verify", "", "最终验收命令（0 达标，1 未达标）")
 	direction := fs.String("direction", "", "SCORE 指标优化方向 min|max")
@@ -40,7 +41,7 @@ func cmdInit(args []string) error {
 		return fmt.Errorf("--project-agents requires claude")
 	}
 	if fs.NArg() != 0 || (*provider != "claude" && *provider != "codex") {
-		return fmt.Errorf("usage: init [--provider claude|codex] [--project-agents] [--verify command] [--goal objective [--direction min|max]]")
+		return fmt.Errorf("usage: init [--preferences text] [--provider claude|codex] [--project-agents] [--verify command] [--goal objective [--direction min|max]]")
 	}
 	var goal *GoalConfig
 	if *verify != "" && strings.TrimSpace(*verify) == "" {
@@ -81,14 +82,16 @@ func cmdInit(args []string) error {
 
 	// —— 生成配置骨架（键序稳定：用结构体不用 map）——
 	cfg := struct {
-		Goal          *GoalConfig   `json:"goal,omitempty"`
-		Workdir       string        `json:"workdir"`
-		Binding       string        `json:"binding"`
-		Shell         string        `json:"shell"`
-		DefaultVerify string        `json:"default_verify,omitempty"`
-		Preflight     []string      `json:"preflight"`
-		Agent         agentScaffold `json:"agent"`
-		Agents        struct{}      `json:"agents"`
+		Goal           *GoalConfig       `json:"goal,omitempty"`
+		Workdir        string            `json:"workdir"`
+		Binding        string            `json:"binding"`
+		Shell          string            `json:"shell"`
+		DefaultVerify  string            `json:"default_verify,omitempty"`
+		Preflight      []string          `json:"preflight"`
+		StandardsFiles []string          `json:"standards_files"`
+		QualityChecks  map[string]string `json:"quality_checks"`
+		Agent          agentScaffold     `json:"agent"`
+		Agents         struct{}          `json:"agents"`
 	}{}
 	cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state"))
 	if name := filepath.Base(cfgAbs); name != filepath.Base(localConfig) {
@@ -107,6 +110,8 @@ func cmdInit(args []string) error {
 		cfg.DefaultVerify = *verify
 	}
 	cfg.Preflight = []string{}
+	cfg.StandardsFiles = []string{}
+	cfg.QualityChecks = map[string]string{}
 	cfg.Agent = agentScaffold{
 		Cmd: "claude -p", PermissionMode: "auto", MaxTurns: 200, QuietMinutes: 10,
 		DisallowedTools: []string{"AskUserQuestion"}, MCPAllow: &[]string{}, BundledSkills: new(bool),
@@ -117,6 +122,11 @@ func cmdInit(args []string) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(*preferences) != "" {
+		if _, err := os.Lstat(filepath.Join(root, cfg.Binding)); !os.IsNotExist(err) {
+			return fmt.Errorf("已有绑定或不可访问，请核对 binding 后手动补充偏好")
+		}
 	}
 	if err := prepareLocal(root); err != nil {
 		return err
@@ -134,7 +144,7 @@ func cmdInit(args []string) error {
 		return err
 	}
 	bindingPath := filepath.Join(workdir, "binding.md")
-	if err := writeBindingScaffold(bindingPath, selfExe); err != nil {
+	if err := writeBindingScaffold(bindingPath, selfExe, strings.TrimSpace(*preferences)); err != nil {
 		return err
 	}
 	var b strings.Builder
@@ -158,13 +168,13 @@ func cmdInit(args []string) error {
 	if goal != nil {
 		fmt.Fprintf(&b, "目标：%s\n", goal.Objective)
 	} else if cfg.DefaultVerify != "" {
-		b.WriteString("用 run 加一个带引号的目标启动，之后可直接 run 续跑。\n")
+		b.WriteString("用 review 加一个带引号的目标生成确认清单。\n")
 	} else {
 		b.WriteString("用 queue add 排入任务；默认做完即停。\n")
 	}
 	fmt.Fprintf(&b, "检查配置：autoloop -c %s validate\n", quoteIfNeeded(cfgAbs))
 	fmt.Print(b.String())
-	return nil
+	return cmdApproval("review", nil)
 }
 
 // scanStacks 识别项目技术栈：按特征文件判断，命中即返回标签。
@@ -275,7 +285,7 @@ type agentScaffold struct {
 }
 
 // 绑定优先读发行包模板，旧文件不覆盖。
-func writeBindingScaffold(path, selfExe string) error {
+func writeBindingScaffold(path, selfExe, preferences string) error {
 	data, err := os.ReadFile(bindingTemplatePath(selfExe))
 	if os.IsNotExist(err) {
 		data, err = assets.Files.ReadFile("docs/binding-template.md")
@@ -283,8 +293,11 @@ func writeBindingScaffold(path, selfExe string) error {
 	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-	if os.IsExist(err) {
+	if preferences != "" {
+		data = append(data, []byte("\n## 用户偏好与来源\n"+preferences+"\n")...)
+	}
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(err) && preferences == "" {
 		return nil
 	}
 	if err != nil {

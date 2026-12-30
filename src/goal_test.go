@@ -97,7 +97,7 @@ func TestE2EGoalBaseline(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(string(data), "already", "changed", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if code := runDriver(t, bin, path); code == 0 {
+	if code, _ := cliRun(t, bin, "-c", path, "run"); code == 0 {
 		t.Fatal("changed goal accepted")
 	}
 }

@@ -111,13 +111,9 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if err != nil {
 		return false, err.Error(), "", nil, SessionUsage{}
 	}
-	rules, err := readRulesAt(resolveRulesPath(cfg, cell), selfExe)
+	rules, binding, err := loadStandards(cfg, cell, selfExe)
 	if err != nil {
 		return false, "rules file: " + err.Error(), "", nil, SessionUsage{}
-	}
-	binding, err := os.ReadFile(cfg.Binding)
-	if err != nil {
-		return false, "binding file: " + err.Error(), "", nil, SessionUsage{}
 	}
 	giveupPath := filepath.Join(cfg.Workdir, "GIVEUP-"+cell.ID+".md")
 	// 踩坑本每次 spawn 现读——格子运行中改了坑本，下一个格子初始化就生效
@@ -137,7 +133,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	if cell.ReviewOf == "" {
 		lessons = contextTail(loadLessons(cfg.LessonsFile), eff.ContextChars)
 	}
-	prompt := BuildPrompt(roleGuidance(string(rules), cell), string(binding), lessons, cell, attempt, contextTail(lastFail, eff.ContextChars), selfExe, giveupPath, runtimeNote)
+	prompt := BuildPrompt(rules, binding, lessons, cell, attempt, contextTail(lastFail, eff.ContextChars), selfExe, giveupPath, runtimeNote)
 
 	timeout, budgetCut := agentTimeout(eff, cell)
 	if err := ctx.Err(); err != nil {

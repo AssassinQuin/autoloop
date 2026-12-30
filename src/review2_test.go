@@ -61,6 +61,7 @@ func TestRunClearsStaleStopGiveupAndPanel(t *testing.T) {
 		{ID: "x", Kind: "run", Cmd: "echo hi", Verify: "true", Status: "pending"},
 		{ID: "y", Kind: "run", Cmd: "echo yo", Verify: "true", Status: "pending"},
 	})
+	confirmTestPlan(t, bin, cfgPath)
 	if code, _ := cliRun(t, bin, "-c", cfgPath, "run"); code != 0 {
 		t.Fatal("run should proceed after clearing stale STOP")
 	}
@@ -97,6 +98,7 @@ func TestBlockedHeadStopsOnRestart(t *testing.T) {
 		{ID: "b", Kind: "run", Cmd: "echo blocked", Verify: "true", Status: "blocked", Retries: 3},
 		{ID: "c", Kind: "run", Cmd: "echo later", Verify: "true", Status: "pending"},
 	})
+	confirmTestPlan(t, bin, cfgPath)
 	if code, _ := cliRun(t, bin, "-c", cfgPath, "run"); code != 0 {
 		t.Fatalf("blocked head should stop cleanly: %d", code)
 	}

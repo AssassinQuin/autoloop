@@ -113,6 +113,10 @@ func reportModels(workdir string, out io.Writer) error {
 // 这里只报告配置。MCP 继承不代表服务可用，配置助手也不表示实际调用。
 func capabilityReport(cfg Config) string {
 	var b strings.Builder
+	fmt.Fprintf(&b, "规范 · 内置规则 + 项目规则 + 角色规则 · 预检 %d 项 · 质量检查 %v\n", len(cfg.Preflight), qualityNames(cfg))
+	if len(cfg.QualityChecks) == 0 {
+		b.WriteString("提醒：未配置 quality_checks，代码、注释和文档的自动检查范围取决于项目验收命令。\n")
+	}
 	if g := cfg.Goal; g != nil {
 		fmt.Fprintf(&b, "目标模式 · 每批 1–6 项 · 串行 · decompose/refill/retro 不运行 · 专项映射 %d · 业务清单 %d\n", len(g.TaskChecks), len(g.Milestones))
 		if g.Review == nil {

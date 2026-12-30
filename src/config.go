@@ -47,27 +47,29 @@ type AdmitCfg struct {
 
 // Config 是 autoloop.json 的解析结果。
 type Config struct {
-	DefaultVerify string
-	Goal          *GoalConfig
-	Workdir       string
-	Binding       string
-	Shell         string
-	Root          string // 项目根由 projectRoot 解析（绝对路径）；格子命令与会话的 cwd
-	Env           map[string]string
-	Agent         AgentCfg
-	Admit         *AdmitCfg
-	Preflight     []string
-	MinWindow     int
-	MaxAttempts   int
-	MaxRetries    int
-	LessonsFile   string               // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
-	RulesFile     string               // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
-	RetroEvery    int                  // 每完成 N 格插一格复盘；0=关（缺省）。全部项目级配置，autoloop.json 里的键
-	MaxRetros     int                  // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
-	Notify        string               // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
-	ReportMinutes int                  // 定期进度报告墙钟间隔（分钟）；0=关
-	VerifyTimeout time.Duration        // verify 墙钟上限；0=缺省 300s。长验收（两遍幂等脚本）按项目配大
-	Agents        map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖，模型分层也归这里
+	StandardsFiles []string
+	QualityChecks  map[string]string
+	DefaultVerify  string
+	Goal           *GoalConfig
+	Workdir        string
+	Binding        string
+	Shell          string
+	Root           string // 项目根由 projectRoot 解析（绝对路径）；格子命令与会话的 cwd
+	Env            map[string]string
+	Agent          AgentCfg
+	Admit          *AdmitCfg
+	Preflight      []string
+	MinWindow      int
+	MaxAttempts    int
+	MaxRetries     int
+	LessonsFile    string               // 踩坑本路径；空=不注入。每次 spawn 前现读，改了即时生效
+	RulesFile      string               // 规则文件路径；空=沿用 exeDir/../rules.md 现状。三个知识文件里最后一个进配置的
+	RetroEvery     int                  // 每完成 N 格插一格复盘；0=关（缺省）。全部项目级配置，autoloop.json 里的键
+	MaxRetros      int                  // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
+	Notify         string               // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
+	ReportMinutes  int                  // 定期进度报告墙钟间隔（分钟）；0=关
+	VerifyTimeout  time.Duration        // verify 墙钟上限；0=缺省 300s。长验收（两遍幂等脚本）按项目配大
+	Agents         map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖，模型分层也归这里
 }
 
 // permissionModes 是无人值守可用的权限模式白名单。
@@ -85,6 +87,8 @@ const (
 )
 
 type rawConfig struct {
+	StandardsFiles   []string             `json:"standards_files"`
+	QualityChecks    map[string]string    `json:"quality_checks"`
 	DefaultVerify    string               `json:"default_verify"`
 	Goal             *GoalConfig          `json:"goal"`
 	Workdir          *string              `json:"workdir"`
@@ -166,7 +170,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	known := map[string]bool{
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
-		"admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
+		"standards_files": true, "quality_checks": true, "admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
 		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
 		"default_verify": true, "agents": true, "goal": true,
@@ -271,6 +275,23 @@ func LoadConfig(path string) (Config, error) {
 	}
 	cfg.Env = raw.Env
 	cfg.Preflight = raw.Preflight
+	cfg.StandardsFiles = raw.StandardsFiles
+	cfg.QualityChecks = raw.QualityChecks
+	for _, cmd := range cfg.Preflight {
+		if strings.TrimSpace(cmd) == "" {
+			errs = append(errs, "preflight: blank command")
+		}
+	}
+	for _, path := range cfg.StandardsFiles {
+		if strings.TrimSpace(path) == "" {
+			errs = append(errs, "standards_files: blank path")
+		}
+	}
+	for name, cmd := range cfg.QualityChecks {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(cmd) == "" {
+			errs = append(errs, "quality_checks: blank name or command")
+		}
+	}
 
 	if raw.MinWindow != nil {
 		if *raw.MinWindow != 0 && *raw.MinWindow < 2 {
@@ -433,14 +454,16 @@ func verifyFailNote(timedOut bool, code int, limit time.Duration) string {
 	return fmt.Sprintf("verify exit=%d", code)
 }
 
-// reloadHot 格边界热重载：只合安全键——逐格现读的字段（verify 上限/复盘
-// 节奏/补格窗口/通知/角色注册表/mcp 白名单）。启动期绑定键（cmd/workdir/binding/
-// 权限模式）保持原值，热载不碰。配置解析失败返回错误，调用方保留旧值继续跑
-// ——热载失败降级为「本次 run 不热载」，不算故障不停机。
-func reloadHot(cfg *Config, path string) error {
+// reloadHot 对同一份配置先核对执行约定，再合并允许运行时更新的字段。
+func reloadHot(cfg *Config, path string, checks ...func(Config) error) error {
 	fresh, err := LoadConfig(path)
 	if err != nil {
 		return err
+	}
+	for _, check := range checks {
+		if err := check(fresh); err != nil {
+			return err
+		}
 	}
 	if cfg.Agent.Provider != fresh.Agent.Provider {
 		return fmt.Errorf("agent.provider changed: restart required")

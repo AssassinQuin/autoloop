@@ -323,6 +323,15 @@ func (r *runner) evaluateGoal(ctx context.Context) error {
 	if err != nil || timeout || code < 0 || code > 1 {
 		return fmt.Errorf("goal.verify failed (exit=%d timeout=%t err=%v): %s", code, timeout, err, evidence)
 	}
+	if code == 0 && g.PendingCheck == "baseline" {
+		if err := runQuality(ctx, r.cfg, g.PendingCheck, 0); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			code = 1
+			evidence = err.Error() + "\n" + evidence
+		}
+	}
 	progress := false
 	if len(g.Spec.Milestones) > 0 {
 		passed, err := r.measureMilestones(ctx)

@@ -311,6 +311,7 @@ func TestSupervisedDecision(t *testing.T) {
 		t.Run(tc.want, func(t *testing.T) {
 			path, wd, root := e2eEnv(t, `, "max_retries":1, "notify":"`+tc.notify+`"`)
 			writeQueue(t, wd, []*Cell{{ID: "bad", Title: "权限", Kind: "run", Cmd: "true", Verify: "echo missing-contract; exit 1", Status: "pending"}, {ID: "later", Kind: "run", Cmd: "touch unexpected", Verify: "true", Status: "pending"}})
+			confirmTestPlan(t, bin, path)
 			code, out := cliRun(t, bin, "-c", path, "run", "--supervised")
 			_, raw, ok := strings.Cut(out, "AUTOLOOP_DECISION_REQUIRED ")
 			var e map[string]any
@@ -334,6 +335,7 @@ func TestSupervisedRoutineStop(t *testing.T) {
 	bin := buildDriver(t)
 	path, wd, _ := e2eEnv(t, "")
 	writeQueue(t, wd, []*Cell{{ID: "ok", Kind: "run", Cmd: "true", Verify: "true", StopIf: "true", Status: "pending"}})
+	confirmTestPlan(t, bin, path)
 	if code, out := cliRun(t, bin, "-c", path, "run", "--supervised"); code != 0 || strings.Contains(out, "AUTOLOOP_DECISION_REQUIRED") {
 		t.Fatalf("%d %s", code, out)
 	}
@@ -354,6 +356,7 @@ echo '{"type":"result","result":"blocked"}'
 		t.Fatal(err)
 	}
 	writeQueue(t, wd, []*Cell{{ID: "api", Title: "API", Kind: "agent", Brief: "b", Verify: "touch unexpected", Status: "pending"}})
+	confirmTestPlan(t, bin, path)
 	code, out := cliRun(t, bin, "-c", path, "run", "--supervised")
 	if code != 3 || !strings.Contains(out, `"reason":"giveup"`) || !strings.Contains(out, "缺少接口契约") || strings.Count(out, "AUTOLOOP_DECISION_REQUIRED ") != 1 {
 		t.Fatalf("%d %s", code, out)

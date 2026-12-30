@@ -70,6 +70,7 @@ func e2eEnv(t *testing.T, extraCfg string) (cfgPath, workdir, selfDir string) {
 // runDriver 跑驱动器到结束（前台，驱动器自己会退出）。
 func runDriver(t *testing.T, bin, cfgPath string) int {
 	t.Helper()
+	confirmTestPlan(t, bin, cfgPath)
 	cmd := exec.Command(bin, "-c", cfgPath, "run")
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -256,6 +257,7 @@ func TestE2ELegacyBudget(t *testing.T) {
 	if err := os.WriteFile(queuePath, []byte(`{"cost_usd":2,"input_tokens":30,"cells":[{"id":"first","kind":"agent","status":"pending","verify":"true"},{"id":"second","kind":"agent","status":"pending","verify":"true"}]}`), 0644); err != nil {
 		t.Fatal(err)
 	}
+	confirmTestPlan(t, bin, path)
 	if code, out := cliRun(t, bin, "-c", path, "run"); code != 0 || !strings.Contains(out, "max_cost_usd") {
 		t.Fatalf("%d %s", code, out)
 	}
@@ -438,6 +440,7 @@ func TestE2ERefillSessionAddsCells(t *testing.T) {
 // runDriverEnv 带额外环境变量跑驱动器（给假 claude 传 AUTOLOOP/CFG 这类路径）。
 func runDriverEnv(t *testing.T, bin, cfgPath string, env map[string]string) int {
 	t.Helper()
+	confirmTestPlan(t, bin, cfgPath)
 	cmd := exec.Command(bin, "-c", cfgPath, "run")
 	extra := os.Environ()
 	for k, v := range env {
@@ -507,6 +510,7 @@ func TestE2EDCrashAndResume(t *testing.T) {
 		{ID: "d1", Kind: "run", Title: "先", Cmd: "touch d1.done", Verify: "true", Status: "pending"},
 		{ID: "d2", Kind: "run", Title: "后", Cmd: "sleep 5", Verify: "true", Status: "pending"},
 	})
+	confirmTestPlan(t, bin, cfgPath)
 	cmd := exec.Command(bin, "-c", cfgPath, "run")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

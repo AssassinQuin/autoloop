@@ -154,19 +154,10 @@ func cmdValidate(args []string) error {
 		}
 	}
 
-	// 绑定文件在不在（agent 格每次都要读）
-	if _, err := os.ReadFile(cfg.Binding); err != nil {
-		errs = append(errs, fmt.Sprintf("binding %s unreadable: %v", cfg.Binding, err))
+	if err := checkStandards(cfg, ""); err != nil {
+		errs = append(errs, err.Error())
 	} else {
-		fmt.Printf("binding: ok (%s)\n", cfg.Binding)
-	}
-
-	// 三个知识文件的存在性一起核：rules（配置路径或 exe 相对）、binding、lessons。
-	// rules/binding 缺 = 每格必炸，报错；lessons 缺席是合法口径（整段不注入），只提示
-	if _, err := readRulesAt(cfg.RulesFile, ""); err != nil {
-		errs = append(errs, fmt.Sprintf("rules %s unreadable: %v", cfg.RulesFile, err))
-	} else {
-		fmt.Println("rules: ok")
+		fmt.Printf("rules and binding: ok (%s)\n", cfg.Binding)
 	}
 	if cfg.LessonsFile != "" {
 		if _, err := os.ReadFile(cfg.LessonsFile); err != nil {
@@ -197,6 +188,10 @@ func cmdPreflight(args []string) error {
 	if err != nil {
 		return err
 	}
+	return runPreflight(context.Background(), cfg)
+}
+
+func runPreflight(ctx context.Context, cfg Config) error {
 	if len(cfg.Preflight) == 0 {
 		fmt.Println("preflight: no commands configured, passing")
 		return nil
@@ -211,9 +206,12 @@ func cmdPreflight(args []string) error {
 	}
 	var failed []string
 	for _, c := range cfg.Preflight {
-		_, code, _, serr := RunViaShell(shell, c, root, envSlice(cfg.Env), 600*time.Second)
-		if serr != nil || code != 0 {
-			failed = append(failed, fmt.Sprintf("  - exit=%v err=%v cmd: %s", code, serr, c))
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		out, code, timeout, serr := RunViaShellCtx(ctx, shell, c, root, envSlice(cfg.Env), 600*time.Second)
+		if serr != nil || timeout || code != 0 {
+			failed = append(failed, fmt.Sprintf("  - exit=%v timeout=%t err=%v cmd: %s\n%s", code, timeout, serr, c, clipEvidence(lastLines(string(out), 10))))
 		} else {
 			fmt.Printf("preflight ok: %s\n", c)
 		}
@@ -323,7 +321,7 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 	default:
 		return fmt.Errorf("queue add: --kind must be run|agent|refill")
 	}
-	if *verify == "" && *kind != "refill" {
+	if strings.TrimSpace(*verify) == "" && *kind != "refill" {
 		return fmt.Errorf("queue add: --verify is required (completion is only ever decided by a verify command)")
 	}
 	if *decompose && *kind != "run" && *kind != "agent" {

@@ -40,6 +40,7 @@ func TestSigtermKillsInflightCell(t *testing.T) {
 		Verify: "true", Status: "pending"}
 	writeQueue(t, workdir, []*Cell{cell})
 
+	confirmTestPlan(t, bin, cfgPath)
 	cmd := exec.Command(bin, "-c", cfgPath, "run")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

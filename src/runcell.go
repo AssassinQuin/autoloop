@@ -38,6 +38,12 @@ func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass 
 	if err := ctx.Err(); err != nil {
 		return false, "cancelled before verify", ""
 	}
+	if cmdCode == 0 && !cmdTimedOut {
+		if err := runQuality(ctx, cfg, cell.ID, attempt); err != nil {
+			logPath, _ = WriteLog(cfg.Workdir, cell.ID, attempt, "run: "+cell.Cmd, append(cmdOut, []byte("\n"+err.Error())...), nil, time.Since(started))
+			return false, err.Error(), logPath
+		}
+	}
 	verifyOut, verifyCode, verifyTimedOut, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(cfg.Env), verifyTimeout(cfg))
 
 	pass = cmdCode == 0 && !cmdTimedOut && verifyCode == 0 && !verifyTimedOut
