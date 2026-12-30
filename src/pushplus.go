@@ -215,6 +215,7 @@ func (r *runner) startMobile() error {
 			return err
 		}
 		r.logf("微信 ClawBot %s · 运行编号 %s", r.cfg.WXBot, r.runID)
+		r.checkWXListener()
 	}
 	if r.cfg.PushPlus != nil {
 		r.logf("%s · 运行编号 %s", r.cfg.PushPlus.summary(), r.runID)

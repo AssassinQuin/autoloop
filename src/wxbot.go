@@ -28,7 +28,8 @@ func cmdWX(args []string) error {
 		if _, err := wxLoad(dir); err != nil {
 			return err
 		}
-		fmt.Println("已保存本机微信绑定。请在 wx listen 运行时私聊「列表」核验连接。")
+		msg, _ := wxListenerStatus(dir)
+		fmt.Println("已保存本机微信绑定。" + msg)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -155,6 +156,10 @@ func (s *wxSession) receive(m wxMessage, now time.Time) (string, bool) {
 }
 
 func (s *wxSession) listen(ctx context.Context, dir string, tr http.RoundTripper, pair string) error {
+	if pair == "" {
+		wxMark(dir, "starting")
+		defer wxMark(dir, "stopped")
+	}
 	for ctx.Err() == nil {
 		result, err := s.call(ctx, tr, "getupdates", map[string]any{"get_updates_buf": s.Cursor})
 		if err != nil {
@@ -164,12 +169,18 @@ func (s *wxSession) listen(ctx context.Context, dir string, tr http.RoundTripper
 			if errors.Is(err, errWXExpired) {
 				return err
 			}
+			if pair == "" {
+				wxMark(dir, "retrying")
+			}
 			fmt.Fprintln(os.Stderr, err, "，5 秒后重试")
 			select {
 			case <-ctx.Done():
 			case <-time.After(5 * time.Second):
 			}
 			continue
+		}
+		if pair == "" {
+			wxMark(dir, "ready")
 		}
 		changed := result.Cursor != "" && result.Cursor != s.Cursor
 		for _, m := range result.Messages {

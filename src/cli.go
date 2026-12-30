@@ -101,6 +101,10 @@ func cmdValidate(args []string) error {
 		dir, e := wxDir()
 		if e == nil {
 			_, e = wxLoad(dir)
+			if e == nil {
+				msg, _ := wxListenerStatus(dir)
+				fmt.Println(msg)
+			}
 		}
 		if e != nil {
 			errs = append(errs, e.Error())
@@ -428,6 +432,14 @@ func cmdStatus(args []string) error {
 	}
 	if cfg.WXBot != "" {
 		fmt.Printf("通知：微信 ClawBot · %s · 报告间隔 %d 分钟（0 关闭）\n", cfg.WXBot, cfg.ReportMinutes)
+		if dir, err := wxDir(); err != nil {
+			fmt.Println("微信监听状态未知：", err)
+		} else if _, err := wxLoad(dir); err != nil {
+			fmt.Println(err)
+		} else {
+			msg, _ := wxListenerStatus(dir)
+			fmt.Println(msg)
+		}
 	}
 	if cfg.PushPlus != nil {
 		fmt.Printf("通知：%s · 定期报告间隔 %d 分钟（0 关闭）\n", cfg.PushPlus.summary(), cfg.ReportMinutes)

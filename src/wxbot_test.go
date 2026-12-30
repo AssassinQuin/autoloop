@@ -188,3 +188,63 @@ func TestWXConfig(t *testing.T) {
 		t.Fatal(code, out)
 	}
 }
+
+func TestWXListenerHealth(t *testing.T) {
+	dir, _ := wxFixture(t)
+	check := func(want string, ok bool) {
+		t.Helper()
+		got, up := wxListenerStatus(dir)
+		if up != ok || !strings.Contains(got, want) {
+			t.Fatalf("%s %v", got, up)
+		}
+	}
+	check("未运行", false)
+	guard, err := lockGuard(filepath.Join(dir, "listen.guard"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guard.Close()
+	check("无法确认", false)
+	wxMark(dir, "starting")
+	check("等待首次", true)
+	wxMark(dir, "ready")
+	check("轮询成功", true)
+	wxMark(dir, "retrying")
+	check("重试", false)
+	b, err := json.Marshal(wxHeartbeat{os.Getpid(), "ready", time.Now().Add(-2 * time.Minute)})
+	if err != nil || wxWrite(dir, "listener.json", b) != nil {
+		t.Fatal("write heartbeat")
+	}
+	check("心跳超时", false)
+	wxMark(dir, "stopped")
+	check("未运行", false)
+}
+
+func TestWXListenerWarning(t *testing.T) {
+	dir, _ := wxFixture(t)
+	r := testRunner(t)
+	r.cfg.WXBot = "test"
+	r.runID = "0123456789abcdef"
+	if err := r.registerWX(); err != nil {
+		t.Fatal(err)
+	}
+	defer r.unregisterWX()
+	r.checkWXListener()
+	r.checkWXListener()
+	wxMark(dir, "ready")
+	r.checkWXListener()
+	wxMark(dir, "stopped")
+	r.checkWXListener()
+	data, err := os.ReadFile(filepath.Join(r.workdir, "journal.jsonl"))
+	if err != nil || strings.Count(string(data), "共享监听未运行") != 2 || r.decisionRequired || r.stopFilePresent() != "" {
+		t.Fatal(string(data), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "listen.guard")); err != nil {
+		t.Fatal(err)
+	}
+	guard, err := lockGuard(filepath.Join(dir, "listen.guard"))
+	if err != nil {
+		t.Fatal("unexpected listener", err)
+	}
+	guard.Close()
+}

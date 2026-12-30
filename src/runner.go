@@ -17,6 +17,7 @@ import (
 // 连续 infra 计数跨重启清零意味着重启本身就证明了进程断过一次）。
 type runner struct {
 	wxRunDir         string
+	wxListenerLast   string
 	wxStarted        int64
 	runID            string
 	pushTransport    http.RoundTripper
@@ -723,6 +724,7 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 	prepared := false
 	for {
 		r.checkBinarySwap()
+		r.checkWXListener()
 		if reason := r.stopFilePresent(); reason != "" {
 			r.needsAttention(reason, "STOP 文件出现，负责人请求停止")
 			return nil
