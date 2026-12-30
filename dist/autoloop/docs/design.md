@@ -85,7 +85,7 @@ autoloop/
 
 ## 7. 驱动器
 
-命令包括 `notify-test`、`review`、`confirm`、`version`、`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省 `.autoloop/config/autoloop.json`。
+命令包括 `wx`、`notify-test`、`review`、`confirm`、`version`、`init`（新项目铺骨架）、`validate`、`preflight`、`queue`（`list`/`add`/`rm`）、`run`、`status`、`stop`。配置用 `-c <路径>` 指定，缺省 `.autoloop/config/autoloop.json`。
 
 **项目约定**
 
@@ -267,11 +267,11 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 
 ## 16. 通知与定期报告（已实现，2026-12-28，随第 15 节同批）
 
-自定义 notify 命令经 stdin 接收完整 JSON。可选的 pushplus 出口只发白名单摘要，两者互不依赖。未配置任何出口时关闭通知。接入与测试见 README 的个人微信通知。审核时展示实例和接收别名，目标变化需要重新确认。
+自定义 notify 命令经 stdin 接收完整 JSON。wxbot 和 pushplus 独立发送白名单摘要。未配置任何出口时关闭通知。接入与测试见 README 的个人微信通知。审核时展示实例和接收别名，目标变化需要重新确认。
 
-**微信推送**。从用户主目录按别名读取 token。每次运行生成独立编号，驱动日志、个人微信和停机裁决事件可按 instance 和 run_id 关联。启动和固定队列完成单独发微信，其余选取 report、stopped、goal-done。只发进度计数、受限格式的任务编号和本地生成的原因与提示。固定 HTTPS 地址，不跟随重定向，单次最多 6 秒，各目标共用 30 秒预算。分别检查 HTTP 状态和平台 code，失败不回显响应正文。accepted 只表示平台受理，partial 表示部分失败。
+**PushPlus 推送**。从用户主目录按别名读取 token。每次运行生成独立编号，驱动日志、个人微信和停机裁决事件可按 instance 和 run_id 关联。启动和固定队列完成单独发微信，其余选取 report、stopped、goal-done。只发进度计数、受限格式的任务编号和本地生成的原因与提示。固定 HTTPS 地址，不跟随重定向，单次最多 6 秒，各目标共用 30 秒预算。分别检查 HTTP 状态和平台 code，失败不回显响应正文。accepted 只表示平台受理，partial 表示部分失败。
 
-**后续命令设计（未启用）**。发送回执只记录投递结果。若需要远程控制，另设有身份验证的命令入口，按用户权限、实例和本次运行编号定位，校验有效期并去重。先支持只读状态，再支持请求停止。过期或不匹配的请求拒绝执行。续跑、改目标或追加预算交主对话裁决。禁止把聊天内容拼成 shell 命令。
+**ClawBot 私聊**。每个系统用户共享一个 iLink 收件锁。扫码后用同账号私聊配对。监听校验发送人、会话和时间，两分钟内的私聊文本按消息编号去重。列表和状态读取 runs 下的活动摘要，停止请求仅在对应的 16 位十六进制运行编号目录内独占创建 STOP。驱动在任务边界检查，退出后注销。续跑、改目标或追加预算交主对话裁决。禁止把聊天内容拼成 shell 命令。
 
 **事件点**
 
