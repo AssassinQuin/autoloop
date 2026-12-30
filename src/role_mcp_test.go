@@ -19,7 +19,7 @@ func TestClaudeHelperMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := effectiveAgent(cfg, agentCell())
-	c := newSession("claude")
+	c := new(claudeSession)
 	defer c.close()
 	dir := t.TempDir()
 	args, err := c.arguments(a, dir)
@@ -121,7 +121,7 @@ func TestEmptyMCPAndReload(t *testing.T) {
 	if a.MCPAllow == nil || len(a.MCPAllow) != 0 || a.SubagentMCP == nil || len(a.SubagentMCP) != 0 {
 		t.Fatal(a)
 	}
-	c := newSession("claude")
+	c := new(claudeSession)
 	defer c.close()
 	args, err := c.arguments(a, root)
 	cmd := strings.Join(args, " ")

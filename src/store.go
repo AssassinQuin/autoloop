@@ -18,10 +18,11 @@ import (
 const logTimeLayout = "2006-01-02 15:04:05"
 
 // Cell 是队列里的一格任务。
-// Kind: run（跑 cmd）/ agent（起一个全新短会话）/ refill（补格）/ retro（复盘）/
+// Kind: run（跑 cmd）/ agent（启动执行器）/ refill（补格）/ retro（复盘）/
 // plan（拆解）——后三类是驱动器内置格，判级都在驱动器。
-// Status: pending/running/done/red/blocked/measuring/evaluated/superseded——只有驱动器写。
+// Status: pending/running/done/red/blocked/deferred/measuring/evaluated/superseded——只有驱动器写。
 type Cell struct {
+	session    *sessionRef
 	TaskType   string   `json:"task_type,omitempty"`
 	ReviewOf   string   `json:"review_of,omitempty"`
 	Revision   int      `json:"revision,omitempty"`
@@ -191,6 +192,7 @@ func AcquireLock(workdir string) (func(), error) {
 // JournalEntry 是 journal.jsonl 的一行。
 // Kind: pass / cell-red / infra / giveup / refill-miss。
 type JournalEntry struct {
+	Resumed      bool     `json:"resumed,omitempty"`
 	Role         string   `json:"role,omitempty"`
 	Provider     string   `json:"provider,omitempty"`
 	Model        string   `json:"model,omitempty"`

@@ -22,7 +22,7 @@ func BuildPrompt(rules, binding, lessons string, cell *Cell, attempt int, lastFa
 	// 复盘/拆解格不跑验证命令，没有放弃通道。目标规划还须通过结构校验。
 	//（「现状不改/不值得拆」是合法结论，GIVEUP 文件对它们不生效）
 	verifyLine := "- 验证命令：" + cell.Verify
-	giveupLine := fmt.Sprintf("\n- 放弃通道：这一格确实做不了时，把原因写进 %s 然后退出——循环会停下等人，不要硬耗。", giveupPath)
+	giveupLine := fmt.Sprintf("\n- 放弃通道：这一格确实做不了时，把原因写进 %s 然后退出。不要改动其他任务或自行清理工作区，驱动器会按配置停机或重新规划。", giveupPath)
 	if cell.Kind == "retro" || cell.Kind == "plan" {
 		verifyLine = "- 验证命令：无（会话正常结束即过）"
 		if cell.Kind == "plan" && strings.HasPrefix(cell.ID, "goal-plan-") && cell.PlanFor == "" {

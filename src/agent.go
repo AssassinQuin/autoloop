@@ -1,4 +1,4 @@
-// agent 格执行：起一个全新的 headless 短会话。
+// agent 格执行：每次独立启动 headless 进程。
 // 提示词永远走 stdin（中文与 GBK 控制台安全，spec 约束）；
 // 各 CLI 的会话结束判定由适配器处理，验收命令由驱动器执行。
 package main
@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
+	"reflect"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -19,19 +19,45 @@ import (
 
 const defaultAgentTimeout = 7200 * time.Second
 
-// 每格独占一个适配器，协议状态与临时文件不跨会话复用。
-type agentSession interface {
-	arguments(AgentCfg, string) ([]string, error)
-	observe(line string) (tools []string, logLine bool)
-	finish(exit int) (string, SessionUsage, error)
-	close()
+// 调度器只提交一次会话请求。执行器独立选择启动方式和结束协议。
+type agentExecutor interface {
+	execute(context.Context, executionRequest) (executionResult, error)
 }
 
-func newSession(provider string) agentSession {
-	if provider == "codex" {
-		return &codexStream{}
+// 仅在本次运行内传递，队列文件不能指定要恢复的本地会话。
+type sessionRef struct {
+	id, role, root string
+	agent          AgentCfg
+}
+
+type executionRequest struct {
+	resumeID string
+	cfg      Config
+	agent    AgentCfg
+	prompt   string
+	timeout  time.Duration
+	onEvent  func(line string, tools []string)
+}
+
+type executionResult struct {
+	sessionID string
+	output    []byte
+	exit      int
+	timedOut  bool
+	message   string
+	usage     SessionUsage
+	err       error // 启动或协议错误，保留进程日志。准备失败由 execute 直接返回。
+}
+
+func executorFor(provider string) (agentExecutor, error) {
+	switch provider {
+	case "", "claude":
+		return &claudeSession{}, nil
+	case "codex":
+		return &codexStream{}, nil
+	default:
+		return nil, fmt.Errorf("unknown agent provider: %q", provider)
 	}
-	return &claudeSession{}
 }
 
 func withModelAndArgs(args []string, a AgentCfg) []string {
@@ -43,6 +69,7 @@ func withModelAndArgs(args []string, a AgentCfg) []string {
 
 // SessionUsage 是一次会话的用量观测。
 type SessionUsage struct {
+	Resumed                  bool
 	Model                    string // 发车时请求的模型，不能根据判级后的 retries 倒推
 	InputTokens              int64
 	OutputTokens             int64
@@ -80,6 +107,10 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		return false, "unknown agent role: " + roleFor(cell), "", nil, SessionUsage{}
 	}
 	eff := effectiveAgent(cfg, cell)
+	executor, err := executorFor(eff.Provider)
+	if err != nil {
+		return false, err.Error(), "", nil, SessionUsage{}
+	}
 	rules, err := readRulesAt(resolveRulesPath(cfg, cell), selfExe)
 	if err != nil {
 		return false, "rules file: " + err.Error(), "", nil, SessionUsage{}
@@ -98,6 +129,9 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	if len(eff.SubagentModels) > 0 {
 		runtimeNote += "\n- 会话内助手：" + helperList(eff) + "。简单任务直接完成；如确需派发，仅选对应助手，给最小范围和验收标准，勿重复读取或递归派发。"
+		if eff.SubagentModels["lookup"] != "" && eff.SubagentModels["reviewer"] != "" {
+			runtimeNote += "项目允许并行委派时，可将相互独立的只读检索与核查并行交给已配置助手。不要并行写入或代替驱动器独立审阅。"
+		}
 	}
 	lessons := ""
 	if cell.ReviewOf == "" {
@@ -105,35 +139,11 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	prompt := BuildPrompt(roleGuidance(string(rules), cell), string(binding), lessons, cell, attempt, contextTail(lastFail, eff.ContextChars), selfExe, giveupPath, runtimeNote)
 
-	var policy []string
-	if eff.Provider == "codex" && eff.MCPAllow != nil {
-		flags, err := codexMCPFlags(ctx, cfg, eff)
-		if err != nil {
-			return false, err.Error(), "", nil, SessionUsage{}
-		}
-		policy = flags
-	}
-	session := newSession(eff.Provider)
-	defer session.close()
-	args, err := session.arguments(eff, cfg.Workdir)
-	if err != nil {
-		return false, err.Error(), "", nil, SessionUsage{}
-	}
-	env := envSlice(cfg.Env)
-	if runtime.GOOS == "windows" {
-		// Git Bash 调原生程序会把 /foo 改写成安装根路径——提示词走 stdin 不经参数，
-		// 但 flag 值与路径一律短格式，再关改写兜底
-		env = append(env, "MSYS_NO_PATHCONV=1")
-	}
 	timeout, budgetCut := agentTimeout(eff, cell)
 	if err := ctx.Err(); err != nil {
 		return false, "cancelled before agent", "", nil, SessionUsage{}
 	}
 	started := time.Now()
-	root := cfg.Root
-	if root == "" {
-		root = "."
-	}
 	// 静默看门狗与工具审计的状态：onLine 只在 stdout 拷贝 goroutine（及收尾的
 	// flush 一次性回调）里跑，tools 顺序天然保序；watchdog 经 atomic 读时间戳
 	seenTools := map[string]bool{}
@@ -177,11 +187,8 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		defer live.Close()
 		fmt.Fprintf(live, "=== attempt %d %s ===\n", attempt, time.Now().Format(logTimeLayout))
 	}
-	out, code, timedOut, spawnErr := runCLI(ctx, cfg.Shell, eff.Cmd, append(policy, args...), root, env, []byte(prompt), timeout, func(ln string) {
-		names, logLine := session.observe(ln)
-		if !logLine {
-			return
-		}
+	req := executionRequest{cfg: cfg, agent: eff, prompt: prompt, timeout: timeout}
+	req.onEvent = func(ln string, names []string) {
 		if len(names) > 0 {
 			tools = appendToolsDedup(tools, seenTools, names)
 			lastToolNano.Store(time.Now().UnixNano())
@@ -189,14 +196,23 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		if liveErr == nil {
 			fmt.Fprintln(live, time.Now().Format(logTimeLayout)+" "+ln)
 		}
-	})
-
-	message, u, sessionErr := session.finish(code)
-	if spawnErr != nil {
-		sessionErr = spawnErr
 	}
+	canResume := cell.Kind == "agent" && cell.ReviewOf == "" && roleFor(cell) != "planner"
+	if prev := cell.session; canResume && prev != nil && prev.role == roleFor(cell) && prev.root == cfg.Root && reflect.DeepEqual(prev.agent, eff) {
+		req.resumeID = prev.id
+	}
+	cell.session = nil
+	result, err := executor.execute(ctx, req)
+	if err != nil {
+		return false, err.Error(), "", nil, SessionUsage{}
+	}
+	out, code, timedOut := result.output, result.exit, result.timedOut
+	message, u, sessionErr := result.message, result.usage, result.err
 	u.Model = eff.Model
 	normalEnd = sessionErr == nil && !timedOut
+	if canResume && normalEnd && result.sessionID != "" {
+		cell.session = &sessionRef{id: result.sessionID, role: roleFor(cell), root: cfg.Root, agent: eff}
+	}
 	switch {
 	case timedOut:
 		tail = timeoutTail(budgetCut, eff.MaxWallMinutes, out)

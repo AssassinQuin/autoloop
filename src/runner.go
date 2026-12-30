@@ -57,7 +57,7 @@ func (q *Queue) Next() *Cell {
 // 重启后同样成立：不绕过堵住的格去跑后面的。
 func (q *Queue) BlockedHead() string {
 	for _, c := range q.Cells {
-		if c.Status == "done" || c.Status == "superseded" || c.Status == "evaluated" {
+		if c.Status == "done" || c.Status == "deferred" || c.Status == "superseded" || c.Status == "evaluated" {
 			continue
 		}
 		if c.Status == "blocked" {
@@ -72,7 +72,7 @@ func (q *Queue) BlockedHead() string {
 func (q *Queue) LiveCount() int {
 	n := 0
 	for _, c := range q.Cells {
-		if c.Kind == "refill" || c.Kind == "retro" || c.Kind == "plan" || c.Status == "done" || c.Status == "superseded" || c.Status == "evaluated" || c.Status == "blocked" {
+		if c.Kind == "refill" || c.Kind == "retro" || c.Kind == "plan" || c.Status == "done" || c.Status == "superseded" || c.Status == "evaluated" || c.Status == "deferred" || c.Status == "blocked" {
 			continue
 		}
 		n++
@@ -99,6 +99,10 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 			r.retroArmed = true
 		}
 	case "revise":
+		if r.cfg.Goal != nil && r.cfg.Goal.Review == nil {
+			// 旧式配对没有可验证的来源快照，撤下依赖项后交回规划。
+			r.replanBlockedBatch()
+		}
 		cell.Status = "evaluated"
 		cell.Note = note
 		r.consecutiveInfra = 0
@@ -124,7 +128,13 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 			return "infra-2"
 		}
 		cell.Note = note
+	case "deferred":
+		cell.Status = "deferred"
+		cell.Note = oc.tail
+		r.consecutiveInfra = 0
+		r.replanBlockedBatch()
 	case "giveup":
+		cell.Note = note
 		cell.Status = "blocked"
 		r.journal(cell, "giveup", note, oc.tools, oc.usage)
 		return "giveup"
@@ -158,6 +168,7 @@ func (r *runner) journal(cell *Cell, kind, note string, tools []string, usage Se
 		CacheReadInputTokens: usage.CacheReadInputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens}
 	if cell.Kind != "run" {
 		e.Model = usage.Model
+		e.Resumed = usage.Resumed
 		e.Role = roleFor(cell)
 		e.Provider = effectiveAgent(r.cfg, cell).Provider
 	}
@@ -513,7 +524,11 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 		// 复盘/拆解格没有放弃通道：「现状不改/不值得拆」是合法结论，GIVEUP 文件不当生死判据
 		if _, err := os.Stat(giveupPath); err == nil && cell.Kind != "retro" && cell.Kind != "plan" {
 			gv, _ := os.ReadFile(giveupPath)
-			return outcome{kind: "giveup", tail: "giveup file present: " + lastLines(string(gv), 3), logPath: logPath, tools: tools, usage: usage}
+			kind := "giveup"
+			if normalEnd && r.canDefer(ctx, cell) {
+				kind = "deferred"
+			}
+			return outcome{kind: kind, tail: "giveup file present: " + clipEvidence(string(gv)), logPath: logPath, tools: tools, usage: usage}
 		}
 		if !normalEnd {
 			return outcome{kind: "infra", tail: tail, logPath: logPath, tools: tools, usage: usage}
@@ -531,14 +546,11 @@ func (r *runner) executeCell(ctx context.Context, cell *Cell, selfExe string) ou
 			// refill 与未写验证的 agent 格：会话正常结束即视为过（refill 的真判据在下面）
 			return outcome{kind: "pass", tail: tail, logPath: logPath, tools: tools, usage: usage}
 		}
-		vpass, vtail := r.verifyOnly(ctx, cell)
-		if vpass {
-			if cell.Kind == "agent" {
-				cell.Summary = clipEvidence(tail)
-			}
-			return outcome{kind: "pass", tail: vtail, logPath: logPath, tools: tools, usage: usage}
+		kind, vtail := r.verifyOnly(ctx, cell)
+		if cell.Kind == "agent" && (kind == "pass" || kind == "revise") {
+			cell.Summary = clipEvidence(tail)
 		}
-		return outcome{kind: "cell-red", tail: vtail, logPath: logPath, tools: tools, usage: usage}
+		return outcome{kind: kind, tail: vtail, logPath: logPath, tools: tools, usage: usage}
 	default:
 		return outcome{kind: "infra", tail: "unknown cell kind " + cell.Kind}
 	}
@@ -554,10 +566,10 @@ func clipEvidence(s string) string {
 }
 
 // verifyOnly 只跑验证命令（agent 格的完成判定）。
-func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (bool, string) {
+func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (string, string) {
 	shell, err := ResolveShell(r.cfg.Shell)
 	if err != nil {
-		return false, "shell resolve: " + err.Error()
+		return "cell-red", "shell resolve: " + err.Error()
 	}
 	root := r.cfg.Root
 	if root == "" {
@@ -566,9 +578,12 @@ func (r *runner) verifyOnly(ctx context.Context, cell *Cell) (bool, string) {
 	out, code, timedOut, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(r.cfg.Env), verifyTimeout(r.cfg))
 	tail := lastLines(string(out), 20)
 	if code != 0 || timedOut {
-		return false, verifyFailNote(timedOut, code, verifyTimeout(r.cfg)) + "\n" + tail
+		return "cell-red", verifyFailNote(timedOut, code, verifyTimeout(r.cfg)) + "\n" + tail
 	}
-	return true, tail
+	if cell.Kind == "agent" && r.cfg.Goal != nil && roleFor(cell) == "reviewer" && reviewReturned(string(out)) {
+		return "revise", "AUTOLOOP_REVIEW=revise\n" + tail
+	}
+	return "pass", tail
 }
 
 // lastFailNote 上次失败给进提示词的证据：重试格带上次验证尾部。
@@ -639,6 +654,7 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 	selfExe, _ := os.Executable()
 	// 启动即自报身份：排障时 journal 首行就能对上「哪份二进制在跑」
 	r.logf("驱动器启动：版本 %s（commit %s）", driverVersion, driverHash)
+	r.logf("%s", capabilityReport(r.cfg))
 	r.exePath = selfExe
 	r.exeID = exeIdentity(selfExe) // 格边界换文件检测的基准身份
 	r.lastReport = time.Now()      // 定期报告的时钟起点（内存态，重启重算）
@@ -818,6 +834,8 @@ func runObjective(ctx context.Context, cfgPath, objective string) error {
 			r.notifyCell("retro", cell, oc)
 		case cell.Status == "done":
 			r.notifyCell("cell-done", cell, oc)
+		case cell.Status == "deferred":
+			r.notifyCell("cell-deferred", cell, oc)
 		case cell.Status == "red":
 			r.notifyCell("cell-red", cell, oc)
 		}

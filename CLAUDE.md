@@ -4,13 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目
 
-autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格起一个全新 Claude Code 或 Codex CLI 短会话；**一格是否完成只由该格声明的验证命令判定**，模型没有任何入口把格子标成完成。单一 Go 静态二进制，零第三方依赖。
+autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格启动独立 CLI 进程，Codex 在同次运行内可续接同一开发任务；**一格是否完成只由该格声明的验证命令判定**，模型没有任何入口把格子标成完成。单一 Go 静态二进制，零第三方依赖。
 
 设计的唯一权威是 `docs/design.md`（20 节，含已裁决事项 §12 与来源）；改行为先对文档，文档没有的先问负责人再动代码。
 
 **目标模式（§20）** 由 `init --goal ... --verify ...` 建独立队列。`src/goal.go` 管理基线、整批规划校验、复测、停滞和达标报告。保留原始目标和验收命令，只调整执行路线。回归用 `go test ./src -run 'Goal|RetroInterval'`。
 
-专项检查与审阅见 §20.1 和 `src/goal_review.go`。专项通过先审阅，退回直达修订，回归通过才复测总目标。传输选项仅覆盖当前 Codex 会话。回归用 `go test ./src -run 'GoalReview|CodexTransport'`。
+专项检查与审阅见 §20.1 和 `src/goal_review.go`。专项通过先审阅，退回直达修订，回归通过才复测总目标。Codex 同任务重试和退回修订可续接开发线程，审阅必须另开。业务验收清单、安全搁置和模型分离见 §20。旧 reviewer 阶段脚本返回退回标记时必须重排，不能记 done。用 `status --models` 对照配置和历史使用情况。回归用 `go test ./src -run 'GoalReview|CodexTransport'`。
 
 ## 命令
 
@@ -28,7 +28,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 ## 架构（需要跨文件读才明白的部分）
 
-**数据流**：`.autoloop/config/autoloop.json`（workdir/binding/agent 参数/上限）→ `runner.go` 主循环取格 → agent 格经 `process.go` 以 stdin 喂提示词按 provider 调 `claude -p` 或 `codex exec --json`（agentSession 实现在 claude.go 和 codex.go）（提示词 = 公共规则和角色分段 + 绑定文件 + 任务 brief + journal 尾部证据，拼装在 `prompt.go`）→ 退出后跑该格 `verify` 命令 → 判级写 `store.go` 的 queue.json/journal.jsonl。完成判定只认 verify 退出码，与模型回复内容无关。
+**数据流**：`.autoloop/config/autoloop.json`（workdir/binding/agent 参数/上限）→ `runner.go` 主循环取格 → `agent.go` 按角色选择 `agentExecutor`，由 `claude.go` 或 `codex.go` 负责准备、启动、判定会话结果与清理，`process.go` 只提供进程工具（提示词 = 公共规则和角色分段 + 绑定文件 + 任务 brief + journal 尾部证据，拼装在 `prompt.go`）→ 退出后跑该格 `verify` 命令 → 判级写 `store.go` 的 queue.json/journal.jsonl。完成判定只认 verify 退出码，与模型回复内容无关。
 
 **判级分两本账**（`runner.go`）：格子红（verify 不过）烧该格重试数，`max_retries` 尽则 blocked 拦停；基础设施故障（agent 起不来、结果 JSON 拿不到、queue 保存/重读失败）不烧重试，**连续两次即停机**。`subtype:error_max_turns` 按格子红不算基础设施故障。异常停机写 `workdir/NEEDS-ATTENTION.md`。
 

@@ -13,6 +13,8 @@ description: Use when 负责人说「自主模式」「自主运转」「自主�
 
 **目标模式**（已配置 `goal`）使用独立工作目录。新目标可用 `autoloop -c .autoloop/config/perf.json init --goal '<目标>' --verify '<最终验收命令>'` 初始化。核对项目约束和验收命令后，依次执行同一配置的 `validate`、`run` 和 `status`。由驱动器测基线、规划和复测，跳过手工入队。若基线已达标，直接核对 `GOAL-REPORT.md`。遇到停滞或异常，查看 `NEEDS-ATTENTION.md`。
 
+发车前核对 `validate` 的角色模型、MCP、助手与审阅配置。目标模式按阶段批量规划，不运行普通队列的 decompose、refill 或 retro。要求三组模型分离的新目标使用 `goal.review` 和 `goal.require_distinct_models`。不擅自启用模型或服务。复查运行结果用 `status --models`，区分配置、实际观测和旧版退回信号。
+
 **普通队列模式**按以下五步操作。
 
 1. **缺配置就先补**：默认读取 `.autoloop/config/autoloop.json`，显式 -c 也只接受该目录的 JSON。新项目用 init，管理记录留在本工作树 .autoloop/，不得强制加入 Git。缺绑定文件，按 `docs/binding-template.md` 补出来（没有模板就先问负责人要路线）。配置校验不过 `autoloop validate` 就不发车。

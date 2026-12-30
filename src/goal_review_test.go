@@ -137,3 +137,84 @@ func TestGoalReviewRouting(t *testing.T) {
 		t.Fatal("snapshot counted twice")
 	}
 }
+
+// 受阻后撤下有依赖的任务，新批次只规划一次。两个业务能力分别审阅，最终验收提前返回 0 也不能跳步。
+func TestE2EGoalBusinessBatch(t *testing.T) {
+	bin := buildDriver(t)
+	path, wd, root := e2eEnv(t, `, "agents":{"audit":{}}, "goal":{"objective":"交付","verify":"echo SCORE=900",
+ "milestones":{"A":"test -f A","B":"test -f B"},"defer_if_clean":"test ! -e dirty",
+ "checks":{"unit":"test -s stage","all":"test -f stage"},"task_checks":{"go":"unit"},
+ "review":{"agent":"audit","snapshot":"cat stage","regression":"all"}}`)
+	script := `#!/bin/sh
+set -e
+cat > prompt
+if grep -q '编号：goal-plan-1$' prompt; then
+ echo '{"type":"result","result":"{\"reason\":\"first\",\"tasks\":[{\"title\":\"blocked\",\"brief\":\"one\",\"type\":\"go\"},{\"title\":\"dependent\",\"brief\":\"two\",\"type\":\"go\"}]}"}'
+elif grep -q '编号：goal-plan-2$' prompt; then
+ grep -q 'waiting for contract' prompt
+ echo '{"type":"result","result":"{\"reason\":\"independent\",\"tasks\":[{\"title\":\"A\",\"brief\":\"A\",\"type\":\"go\"},{\"title\":\"B\",\"brief\":\"B\",\"type\":\"go\"}]}"}'
+elif grep -q '当前角色：audit' prompt; then
+ echo '{"type":"result","result":"{\"verdict\":\"approve\",\"reason\":\"ok\"}"}'
+else
+ if grep -q '标题：blocked$' prompt; then
+ echo 'waiting for contract' > .autoloop/state/workdir/GIVEUP-goal-1-1.md
+ elif grep -q '标题：A$' prompt; then touch A; echo A > stage
+ elif grep -q '标题：B$' prompt; then touch B; echo B > stage
+ else exit 2; fi
+ echo '{"type":"result","result":"ok"}'
+fi
+`
+	if err := os.WriteFile(filepath.Join(root, "fake-claude"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if runDriver(t, bin, path) != 0 {
+		t.Fatal("driver failed")
+	}
+	q := readQueue(t, wd)
+	if !q.Goal.Achieved || q.Goal.Rounds != 2 || q.Attempts != 7 || q.Cells[1].Status != "deferred" || q.Cells[2].Status != "superseded" || strings.Join(q.Goal.Passed, ",") != "A,B" {
+		t.Fatalf("goal=%+v attempts=%d", q.Goal, q.Attempts)
+	}
+}
+
+// 旧版项目 publish 写完退回意见也退出 0。不能记 done、执行后续依赖项或产生新的总验收。
+func TestLegacyPublishRevision(t *testing.T) {
+	for _, signal := range []string{"审阅退回，待修订，见 private/REVIEW.md", "AUTOLOOP_REVIEW=revise"} {
+		cfg, exe := fakeEnv(t, `{"type":"result","result":"核验意见"}`, "0")
+		cfg.Agents = map[string]*rawAgent{"reviewer": {}}
+		cfg.Goal = &GoalConfig{Verify: "exit 0"}
+		c := agentCell()
+		c.Agent = "reviewer"
+		c.Verify = "echo '" + signal + "'"
+		r := testRunner(t)
+		r.cfg = cfg
+		r.queue.Goal = &GoalState{Spec: *cfg.Goal}
+		next := &Cell{ID: "dependent", Status: "pending"}
+		r.queue.Cells = []*Cell{c, next}
+		oc := r.executeCell(context.Background(), c, exe)
+		if oc.kind != "revise" {
+			t.Fatalf("%s: %+v", signal, oc)
+		}
+		if stop := r.applyOutcome(c, oc); stop != "" || c.Status != "evaluated" || next.Status != "superseded" || r.queue.Goal.Stalled != 1 || r.completions != 0 {
+			t.Fatal("incorrect review transition")
+		}
+		c.Verify = "echo '测试审阅退回，待修订流程通过'"
+		if got := r.executeCell(context.Background(), c, exe); got.kind != "pass" {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestGoalModelSeparation(t *testing.T) {
+	const base = `, "goal":{"objective":"ship","verify":"final","require_distinct_models":true,"checks":{"unit":"unit","all":"all"},"task_checks":{"go":"unit"},"review":{"agent":"audit","snapshot":"snapshot","regression":"all"}}, "agents":{"planner":{"model":"plan"},"audit":{"model":"review"}`
+	for _, tc := range []struct {
+		extra string
+		valid bool
+	}{
+		{"", true}, {`,"worker":{"retry_model":"review"}`, false}, {`,"coder":{"model":"plan"}`, false}, {`,"worker":{"model":""}`, false}, {`,"worker":{"extra_args":["--model=review"]}`, false},
+	} {
+		_, err := LoadConfig(roleTestCfg(t, t.TempDir(), base+tc.extra+"}"))
+		if (err == nil) != tc.valid || err != nil && !strings.Contains(err.Error(), "require_distinct_models") {
+			t.Errorf("%s: %v", tc.extra, err)
+		}
+	}
+}

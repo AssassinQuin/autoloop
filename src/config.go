@@ -195,7 +195,7 @@ func LoadConfig(path string) (Config, error) {
 		known map[string]bool
 	}{
 		{"agent", keys["agent"], globalAgentKnown},
-		{"goal", keys["goal"], map[string]bool{"review": true, "task_checks": true, "objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
+		{"goal", keys["goal"], map[string]bool{"require_distinct_models": true, "milestones": true, "defer_if_clean": true, "review": true, "task_checks": true, "objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
 		{"admit", keys["admit"], map[string]bool{
 			"cmd": true, "interval_sec": true, "max_wait_sec": true,
 		}},
@@ -350,6 +350,11 @@ func LoadConfig(path string) (Config, error) {
 
 	}
 
+	if cfg.Goal != nil && cfg.Goal.RequireDistinctModels {
+		if err := modelSeparation(cfg); err != nil {
+			errs = append(errs, "goal.require_distinct_models: "+err.Error())
+		}
+	}
 	if raw.Admit != nil {
 		a := AdmitCfg{}
 		need := false

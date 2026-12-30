@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -11,6 +12,20 @@ type claudeSession struct {
 	sessionFiles
 	result map[string]any
 	legacy strings.Builder
+}
+
+func (c *claudeSession) execute(ctx context.Context, r executionRequest) (executionResult, error) {
+	defer c.close()
+
+	args, err := c.arguments(r.agent, r.cfg.Workdir)
+	if err != nil {
+		return executionResult{}, err
+	}
+	result := r.runCLI(ctx, r.agent.Cmd, args, []byte(r.prompt), c.observe)
+	if result.err == nil {
+		result.message, result.usage, result.err = c.finish(result.exit)
+	}
+	return result, nil
 }
 
 func (c *claudeSession) arguments(eff AgentCfg, workdir string) ([]string, error) {

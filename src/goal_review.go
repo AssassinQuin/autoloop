@@ -128,6 +128,9 @@ func (r *runner) checkStage(ctx context.Context, c *Cell, message string) (strin
 	if err != nil {
 		return "infra", err.Error()
 	}
+	if review && code == 0 && before == after && reviewReturned(out) {
+		return "revise", clipEvidence(out)
+	}
 	if code != 0 || before != after {
 		note := "验收未通过：" + clipEvidence(out)
 		if before != after {
@@ -157,7 +160,7 @@ func (r *runner) advanceReview(c *Cell, oc outcome) string {
 		}
 		for _, dev := range r.queue.Cells {
 			if dev.ID == c.ReviewOf {
-				next = &Cell{ID: fmt.Sprintf("%s-r%d", strings.Split(dev.ID, "-r")[0], c.Revision+1), Kind: "agent", Agent: dev.Agent, TaskType: dev.TaskType, Title: dev.Title, Brief: dev.Brief, Verify: dev.Verify, Status: "pending", Revision: c.Revision + 1, Snapshot: c.Snapshot, Feedback: clipEvidence(oc.tail)}
+				next = &Cell{ID: fmt.Sprintf("%s-r%d", strings.Split(dev.ID, "-r")[0], c.Revision+1), Kind: "agent", Agent: dev.Agent, session: dev.session, TaskType: dev.TaskType, Title: dev.Title, Brief: dev.Brief, Verify: dev.Verify, Status: "pending", Revision: c.Revision + 1, Snapshot: c.Snapshot, Feedback: clipEvidence(oc.tail)}
 				break
 			}
 		}
@@ -177,4 +180,69 @@ func (r *runner) advanceReview(c *Cell, oc outcome) string {
 		}
 	}
 	return ""
+}
+
+// 仅允许项目明确确认隔离安全的开发任务暂缓，不能跳过审阅或待修订的变更。
+func (r *runner) canDefer(ctx context.Context, c *Cell) bool {
+	g := r.cfg.Goal
+	if g == nil || g.Review == nil || g.DeferIfClean == "" || c.Kind != "agent" || c.ReviewOf != "" || c.Revision != 0 || ctx.Err() != nil {
+		return false
+	}
+	_, code, err := r.stageCommand(ctx, g.DeferIfClean)
+	if err != nil || code != 0 {
+		r.logf("defer_if_clean failed (exit=%d err=%v), stopping", code, err)
+		return false
+	}
+	return ctx.Err() == nil
+}
+
+// 只认验收命令的独立信号，不从模型自由文本推断批准或退回。
+func reviewReturned(output string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "AUTOLOOP_REVIEW=revise" || line == "审阅退回，待修订" || strings.HasPrefix(line, "审阅退回，待修订，见 ") {
+			return true
+		}
+	}
+	return false
+}
+
+// 同一开发组可共享模型，但不能借重试、备用角色或 CLI 参数跨越规划和审阅边界。
+func modelSeparation(cfg Config) error {
+	if cfg.Goal == nil || cfg.Goal.Review == nil {
+		return fmt.Errorf("requires goal.review")
+	}
+	owners := map[string]string{}
+	for _, role := range roleNames(cfg) {
+		group := "development"
+		switch role {
+		case "planner":
+			group = "planner"
+		case cfg.Goal.Review.Agent:
+			group = "review"
+		}
+		a := effectiveAgent(cfg, &Cell{Agent: role})
+		if !validModelID(a.Model) || a.Model == "inherit" {
+			return fmt.Errorf("%s needs an explicit model", role)
+		}
+		for _, arg := range append(strings.Fields(a.Cmd), a.ExtraArgs...) {
+			if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(arg, "-c")), "model=") || arg == "--model" || strings.HasPrefix(arg, "--model=") || arg == "--fallback-model" || strings.HasPrefix(arg, "--fallback-model=") || a.Provider == "codex" && strings.HasPrefix(arg, "-m") {
+				return fmt.Errorf("%s: set model via model or retry_model only", role)
+			}
+		}
+		for _, model := range []string{a.Model, a.RetryModel} {
+			if model == "" {
+				continue
+			}
+			key := strings.ToLower(model)
+			if key == "inherit" {
+				return fmt.Errorf("%s needs an explicit model", role)
+			}
+			if prev := owners[key]; prev != "" && prev != group {
+				return fmt.Errorf("%s and %s share model %q", prev, group, model)
+			}
+			owners[key] = group
+		}
+	}
+	return nil
 }

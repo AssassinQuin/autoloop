@@ -127,3 +127,50 @@ func TestCodexConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexRevisionResume(t *testing.T) {
+	const id = "019c7714-3b77-74d1-9866-e1f484aae2ab"
+	cfg, exe := fakeEnv(t, `{"type":"thread.started","thread_id":"`+id+`"}
+{"type":"turn.completed"}`, "0")
+	cfg.Agent = AgentCfg{Provider: "codex", Cmd: cfg.Agent.Cmd + " exec", Sandbox: "workspace-write"}
+	cfg.Agents = map[string]*rawAgent{"audit": {}}
+	cfg.Goal = &GoalConfig{Review: &ReviewConfig{Agent: "audit", MaxRevisions: 2}}
+	dev := agentCell()
+	dev.ID = "goal-1-1"
+	dev.Snapshot = "v1"
+	r := runner{cfg: cfg, queue: &Queue{Cells: []*Cell{dev}}}
+	run := func(c *Cell, want bool) {
+		t.Helper()
+		ok, tail, _, _, u := RunAgentCell(context.Background(), cfg, c, 1, "", exe, nil, "")
+		if u.Resumed != want {
+			t.Fatalf("resumed=%v want=%v", u.Resumed, want)
+		}
+		args, _ := os.ReadFile(cfg.Env["ARGS_OUT"])
+		got := strings.Join(strings.Fields(string(args)), " ")
+		if !ok || strings.Contains(got, "resume") != want || want && got != "exec --json --sandbox workspace-write resume "+id+" -" {
+			t.Fatalf("ok=%v tail=%s args=%s", ok, tail, got)
+		}
+	}
+	run(dev, false)
+	run(dev, true)
+	r.advanceReview(dev, outcome{kind: "pass"})
+	review := r.queue.Cells[1]
+	run(review, false)
+	run(review, false)
+	r.advanceReview(review, outcome{kind: "revise", tail: "fix"})
+	revision := r.queue.Cells[2]
+	run(revision, true)
+	cfg.Agent.Sandbox = "read-only"
+	run(revision, false)
+	run(agentCell(), false)
+	cfg.Agent.ExtraArgs = []string{"--ephemeral"}
+	run(dev, false)
+	run(dev, false)
+	cfg.Agent.ExtraArgs = nil
+	if err := os.WriteFile(cfg.Env["JSON_BODY"], []byte(`{"type":"thread.started","thread_id":"--last"}
+{"type":"turn.completed"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(dev, false)
+	run(dev, false)
+}

@@ -88,3 +88,25 @@ func cliProcess(shell, base string, args []string, dir string) (*exec.Cmd, error
 	}
 	return c, nil
 }
+
+// 两种 CLI 共用进程管理。各执行器决定命令、输入和哪些事件交给审计。
+func (r executionRequest) runCLI(ctx context.Context, command string, args []string, stdin []byte, observe func(string) ([]string, bool)) executionResult {
+	if err := ctx.Err(); err != nil {
+		return executionResult{exit: 127, err: err}
+	}
+	env := envSlice(r.cfg.Env)
+	if runtime.GOOS == "windows" {
+		env = append(env, "MSYS_NO_PATHCONV=1")
+	}
+	root := r.cfg.Root
+	if root == "" {
+		root = "."
+	}
+	var result executionResult
+	result.output, result.exit, result.timedOut, result.err = runCLI(ctx, r.cfg.Shell, command, args, root, env, stdin, r.timeout, func(line string) {
+		if names, logLine := observe(line); logLine {
+			r.onEvent(line, names)
+		}
+	})
+	return result
+}

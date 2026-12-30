@@ -86,11 +86,12 @@ func cmdValidate(args []string) error {
 	}
 
 	// 逐角色探测实际命令，纯 Codex 环境不依赖 Claude。
+	fmt.Println(capabilityReport(cfg))
 	agents := []AgentCfg{cfg.Agent}
 	for _, role := range roleNames(cfg) {
 		a := effectiveAgent(cfg, &Cell{Agent: role})
 		agents = append(agents, a)
-		fmt.Printf("role %s: %s%s\n", role, a.Provider, modelPolicy(a))
+
 		if a.RulesFile != "" {
 			if _, err := os.ReadFile(a.RulesFile); err != nil {
 				errs = append(errs, fmt.Sprintf("role %s rules_file: %v", role, err))
@@ -390,19 +391,15 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Println("通知：关")
 	}
-	fmt.Println("角色路由：" + roleRoutes(cfg))
-	for _, role := range roleNames(cfg) {
-		a := effectiveAgent(cfg, &Cell{Agent: role})
-		if a.RetryModel != "" || len(a.SubagentModels) > 0 || a.ContextChars > 0 || a.Transport != "" {
-			fmt.Printf("  %s%s\n", role, modelPolicy(a))
-		}
+	if cfg.Goal == nil && q.Goal != nil {
+		cfg.Goal = &q.Goal.Spec
 	}
-	if cfg.RetroEvery > 0 {
+	fmt.Println(capabilityReport(cfg))
+	if cfg.Goal == nil && cfg.RetroEvery > 0 {
 		fmt.Printf("复盘：每 %d 格一次（上限 %d，已插 %d）\n", cfg.RetroEvery, cfg.MaxRetros, q.Retros)
-	} else {
-		fmt.Println("复盘：关")
 	}
 	if *models {
+		fmt.Println(queueUsage(q))
 		if err := reportModels(cfg.Workdir, os.Stdout); err != nil {
 			return err
 		}

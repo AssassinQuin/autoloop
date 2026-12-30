@@ -248,3 +248,76 @@ func TestGoalScoreInvalid(t *testing.T) {
 		}
 	}
 }
+
+// 项目分数、提交和新快照都不能代替业务验收。回退后恢复旧水平也不能重复记账。
+func TestGoalMilestones(t *testing.T) {
+	r := testRunner(t)
+	r.cfg.Root = r.workdir
+	g := &GoalState{Spec: GoalConfig{Objective: "交付", Verify: "echo SCORE=900", Milestones: map[string]string{"login": "test -f login", "send": "test -f send"}}}
+	if err := g.Spec.validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.queue = &Queue{Goal: g}
+	check := func(id string, done bool, stalled int, passed string) {
+		t.Helper()
+		g.PendingCheck = id
+		if err := r.evaluateGoal(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if g.Achieved != done || g.Stalled != stalled || strings.Join(g.Passed, ",") != passed {
+			t.Fatalf("%+v", g)
+		}
+	}
+	check("baseline", false, 0, "")
+	check("commit", false, 1, "")
+	for _, name := range []string{"login", "send"} {
+		if err := os.WriteFile(filepath.Join(r.workdir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "login" {
+			check("one", false, 0, "login")
+			check("again", false, 1, "login")
+			g.Spec.Milestones["login"] = "exit 1"
+			check("regressed", false, 2, "")
+			g.Spec.Milestones["login"] = "test -f login"
+			check("restored", false, 3, "login")
+		}
+	}
+	g.Spec.Verify = "exit 1"
+	check("regression", false, 0, "login,send")
+	g.Spec.Verify = "exit 0"
+	check("all", true, 0, "login,send")
+	g.Spec.Milestones["broken"] = "exit 2"
+	g.PendingCheck = "broken"
+	if err := r.evaluateGoal(context.Background()); err == nil || g.PendingCheck == "" {
+		t.Fatal("broken check accepted")
+	}
+}
+
+func TestGoalDeferredWork(t *testing.T) {
+	r := testRunner(t)
+	r.cfg.Goal = &GoalConfig{DeferIfClean: "exit 0", Review: &ReviewConfig{Agent: "audit"}}
+	r.queue.Goal = &GoalState{Spec: *r.cfg.Goal}
+	dev := &Cell{ID: "dev", Kind: "agent", Title: "blocked feature", Status: "running"}
+	next := &Cell{ID: "next", Kind: "agent", Status: "pending"}
+	r.queue.Cells = []*Cell{dev, next}
+	for _, cmd := range []string{"", "exit 1", "exit 2", "exit 0"} {
+		r.cfg.Goal.DeferIfClean = cmd
+		got := r.canDefer(context.Background(), dev)
+		if got != (cmd == "exit 0") {
+			t.Fatal(cmd)
+		}
+	}
+	r.applyOutcome(dev, outcome{kind: "deferred", tail: "needs decision"})
+	if dev.Status != "deferred" || next.Status != "superseded" || r.queue.Goal.Stalled != 1 || r.queue.BlockedHead() != "" {
+		t.Fatal("unsafe continuation")
+	}
+	r.nextGoalPlan()
+	if !strings.Contains(r.queue.Next().Brief, "needs decision") {
+		t.Fatal("lost blocker evidence")
+	}
+	dev.ReviewOf = "other"
+	if r.canDefer(context.Background(), dev) {
+		t.Fatal("deferred reviewer")
+	}
+}

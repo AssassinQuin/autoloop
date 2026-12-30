@@ -160,3 +160,32 @@ func TestClaudeIncompleteStream(t *testing.T) {
 		}
 	}
 }
+
+// 直调执行入口也不能把拼错的后端送进 Claude。
+func TestUnknownProviderDoesNotSpawn(t *testing.T) {
+	cfg, exe := fakeEnv(t, `{"type":"result","result":"wrong backend"}`, "0")
+	cfg.Agent.Provider = "codxe"
+	ok, tail, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", exe, nil, "")
+	if _, err := os.Stat(cfg.Env["ARGS_OUT"]); ok || !strings.Contains(tail, "codxe") || !os.IsNotExist(err) {
+		t.Fatalf("ok=%v tail=%q spawn=%v", ok, tail, err)
+	}
+}
+
+func TestExecutorProtocolIsolation(t *testing.T) {
+	for _, tc := range []struct{ provider, suffix, wrongEvent string }{
+		{"claude", " -p", `{"type":"turn.completed"}`},
+		{"codex", " exec", `{"type":"result","result":"wrong backend"}`},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			cfg, exe := fakeEnv(t, tc.wrongEvent, "0")
+			cfg.Agent.Provider = tc.provider
+			cfg.Agent.Cmd += tc.suffix
+			cfg.Agent.Sandbox = "read-only"
+			ok, tail, _, _, _ := RunAgentCell(context.Background(), cfg, agentCell(), 1, "", exe, nil, "")
+			args, err := os.ReadFile(cfg.Env["ARGS_OUT"])
+			if ok || err != nil || !strings.HasPrefix(string(args), strings.TrimSpace(tc.suffix)+"\n") {
+				t.Fatalf("ok=%v tail=%q args=%q err=%v", ok, tail, args, err)
+			}
+		})
+	}
+}

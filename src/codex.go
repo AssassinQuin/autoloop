@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -28,6 +31,39 @@ func validateTransport(a AgentCfg) error {
 		return fmt.Errorf("transport_provider: expected an existing custom Codex provider ID")
 	}
 	return nil
+}
+
+var codexThreadID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+func (c *codexStream) execute(ctx context.Context, r executionRequest) (executionResult, error) {
+	defer c.close()
+	var policy []string
+	if r.agent.MCPAllow != nil {
+		flags, err := codexMCPFlags(ctx, r.cfg, r.agent)
+		if err != nil {
+			return executionResult{}, err
+		}
+		policy = flags
+	}
+	// 权限与配置放在 resume 前。只认本次进程观察到的 UUID，不按名称或 --last 恢复。
+	persistent := !slices.Contains(r.agent.ExtraArgs, "--ephemeral")
+	if persistent && codexThreadID.MatchString(r.resumeID) {
+		c.resumeID = r.resumeID
+		r.prompt += "\n\n继续同一任务。先核对当前文件和最新验收反馈，以本轮编号、权限和放弃路径为准，不重复已完成的工作。"
+	}
+	args, err := c.arguments(r.agent, r.cfg.Workdir)
+	if err != nil {
+		return executionResult{}, err
+	}
+	result := r.runCLI(ctx, r.agent.Cmd, append(policy, args...), []byte(r.prompt), c.observe)
+	if result.err == nil {
+		result.message, result.usage, result.err = c.finish(result.exit)
+	}
+	result.usage.Resumed = c.resumeID != ""
+	if persistent && codexThreadID.MatchString(c.threadID) {
+		result.sessionID = c.threadID
+	}
+	return result, nil
 }
 
 func (c *codexStream) arguments(a AgentCfg, workdir string) ([]string, error) {
@@ -67,6 +103,9 @@ func (c *codexStream) arguments(a AgentCfg, workdir string) ([]string, error) {
 	if a.Transport != "" && a.Transport != "auto" {
 		cmd = append(cmd, "-c", "model_provider="+a.TransportProvider, "-c", fmt.Sprintf("model_providers.%s.supports_websockets=%t", a.TransportProvider, a.Transport == "websocket"))
 	}
+	if c.resumeID != "" {
+		cmd = append(cmd, "resume", c.resumeID)
+	}
 	return append(cmd, "-"), nil
 }
 
@@ -82,14 +121,17 @@ func (c *codexStream) finish(code int) (string, SessionUsage, error) {
 // 只消费 stdout 的协议事件，避免 stderr 的诊断或工具输出被误判为会话结束。
 type codexStream struct {
 	sessionFiles
-	completed map[string]any
-	message   string
-	cached    int64
+	threadID, resumeID string
+	completed          map[string]any
+	message            string
+	cached             int64
 }
 
 func (c *codexStream) observe(line string) ([]string, bool) {
 	event, _ := decodeEvent(line)
 	switch event["type"] {
+	case "thread.started":
+		c.threadID, _ = event["thread_id"].(string)
 	case "turn.started", "turn.failed", "error":
 		c.completed, c.message, c.cached = nil, "", 0
 	case "turn.completed":
@@ -104,6 +146,10 @@ func (c *codexStream) observe(line string) ([]string, bool) {
 		case "agent_message":
 			if event["type"] == "item.completed" {
 				c.message, _ = item["text"].(string)
+			}
+		case "tool_call":
+			if name, _ := item["tool"].(string); name != "" {
+				return []string{name}, true
 			}
 		case "mcp_tool_call":
 			server, _ := item["server"].(string)

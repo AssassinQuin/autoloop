@@ -45,7 +45,13 @@ func TestNativeSubagentModels(t *testing.T) {
 			t.Fatal(err)
 		}
 		a := AgentCfg{Cmd: "fake", Provider: provider, Model: "main-model", SubagentModels: map[string]string{"lookup": "light", "reviewer": "strong"}, BundledSkills: true, Sandbox: "workspace-write"}
-		session := newSession(provider)
+		var session interface {
+			arguments(AgentCfg, string) ([]string, error)
+			close()
+		} = new(claudeSession)
+		if provider == "codex" {
+			session = new(codexStream)
+		}
 		args, err := session.arguments(a, dir)
 		cmd := strings.Join(args, " ")
 		if err != nil || !strings.Contains(cmd, "--model main-model") {
@@ -96,7 +102,6 @@ func TestNativeSubagentModels(t *testing.T) {
 		if seen["loop_lookup"] != "light" || seen["loop_reviewer"] != "strong" {
 			t.Fatalf("%s: %v", cmd, seen)
 		}
-		session.observe(`{"type":"turn.started"}`)
 		session.close()
 		if rest, err := os.ReadDir(dir); err != nil || len(rest) > 0 {
 			t.Fatalf("%v %v", rest, err)
@@ -201,5 +206,34 @@ func TestInvalidSubagentModels(t *testing.T) {
 		if _, err := LoadConfig(roleTestCfg(t, t.TempDir(), `, "agents":{"worker":{`+bad+`}}`)); err == nil || !strings.Contains(err.Error(), "agents.worker") {
 			t.Fatal(bad, err)
 		}
+	}
+}
+
+func TestCapabilitiesAndUsage(t *testing.T) {
+	cfg := Config{Agent: AgentCfg{Provider: "codex", Model: "dev", MCPAllow: []string{}, Sandbox: "read-only"}, Goal: &GoalConfig{}, RetroEvery: 3}
+	got := capabilityReport(cfg)
+	for _, want := range []string{"MCP=禁用", "助手=未配置", "共用模型", "未启用 goal.review", "retro 不运行", "sandbox=read-only"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %s: %s", want, got)
+		}
+	}
+	q := &Queue{Cells: []*Cell{{Kind: "plan", Attempts: 1}, {Kind: "plan", Attempts: 2, PlanFor: "big"}, {Kind: "agent", ReviewOf: "dev"}, {Kind: "agent", Attempts: 1, Handoff: "before"}}}
+	if got := queueUsage(q); !strings.Contains(got, "目标规划 1 · 拆解 1") || !strings.Contains(got, "显式交接 1 · 原生审阅 0") {
+		t.Fatal(got)
+	}
+	dir := t.TempDir()
+	for _, entry := range []JournalEntry{
+		{Kind: "pass", Note: "审阅退回，待修订，见 private/REVIEW.md | log"},
+		{Kind: "revise", Resumed: true, ToolsUsed: []string{"mcp__docs__get", "mcp__repo__read", "collab_tool_call", "spawn_agent"}},
+	} {
+		entry.Role = "reviewer"
+		entry.Provider = "codex"
+		if err := AppendJournal(dir, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	if err := reportModels(dir, &out); err != nil || !strings.Contains(out.String(), "退回 1  旧记录退回信号 1  续接 1  MCP 1  助手 1") {
+		t.Fatalf("%v %s", err, out.String())
 	}
 }
