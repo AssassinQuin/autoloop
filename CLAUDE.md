@@ -63,7 +63,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 ## 分发（§17）
 
-单通道 = 本插件仓库：版本只写 `.claude-plugin/plugin.json` 的 `version`，Go 发布工具注入二进制，发版 = bump → build → `go run ./scripts/build -check` → commit → tag `v<version>` → push；`bin/` 平台产物入库走 git blob（禁 LFS）。目标机 `/plugin marketplace add` 后更新。
+单通道 = 本插件仓库：版本只写 `.claude-plugin/plugin.json` 的 `version`，Go 发布工具注入二进制，仅正式发版时执行一次 `go run ./scripts/version -bump`（次版本和补丁位逢六进一），提交源码与清单 → `go run ./scripts/build` → `go run ./scripts/build -check` → commit → tag `v<version>` → push；`bin/` 平台产物入库走 git blob（禁 LFS）。目标机 `/plugin marketplace add` 后更新。
 
 ## 测试口径
 
