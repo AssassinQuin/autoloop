@@ -85,6 +85,7 @@ func cmdInit(args []string) error {
 	// —— 生成配置骨架（键序稳定：用结构体不用 map）——
 	cfg := struct {
 		WXBot          string            `json:"wxbot,omitempty"`
+		Progress       ProgressConfig    `json:"progress"`
 		ReportMinutes  int               `json:"report_minutes,omitempty"`
 		PushPlus       *PushPlusConfig   `json:"pushplus,omitempty"`
 		Goal           *GoalConfig       `json:"goal,omitempty"`
@@ -98,6 +99,7 @@ func cmdInit(args []string) error {
 		Agent          agentScaffold     `json:"agent"`
 		Agents         struct{}          `json:"agents"`
 	}{}
+	cfg.Progress = defaultProgress()
 	cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state"))
 	if name := filepath.Base(cfgAbs); name != filepath.Base(localConfig) {
 		cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state", name))

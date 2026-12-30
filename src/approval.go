@@ -140,11 +140,13 @@ func cmdApproval(action string, args []string) error {
 	if cfg.Admit != nil {
 		fmt.Printf("机器准入 %s\n", cfg.Admit.Cmd)
 	}
+	p := cfg.progressOptions()
+	fmt.Printf("进度展示（可热加载）：当前任务 %t，最近 %d 条，后续 %d 条，标题 %t，执行概述 %t，完成原因 %t。\n", p.Current, p.Recent, p.Upcoming, p.Titles, p.Summary, p.Reasons)
 	if cfg.WXBot != "" {
-		fmt.Printf("微信 ClawBot · %s · 绑定人可查询进度和按运行编号请求停止。仅主对话可裁决续跑。定期报告 %d 分钟（0 关闭）。\n", cfg.WXBot, cfg.ReportMinutes)
+		fmt.Printf("微信 ClawBot · %s · 按展示选项发送任务摘要，标题勿含敏感信息。绑定人可查询进度和按运行编号请求停止。仅主对话可裁决续跑。定期报告 %d 分钟（0 关闭）。\n", cfg.WXBot, cfg.ReportMinutes)
 	}
 	if cfg.PushPlus != nil {
-		fmt.Printf("%s · 定期报告间隔 %d 分钟（0 关闭） · 通过第三方发送任务编号、进度、停止原因和裁决提示。请核对接收方。\n", cfg.PushPlus.summary(), cfg.ReportMinutes)
+		fmt.Printf("%s · 定期报告间隔 %d 分钟（0 关闭） · 通过第三方按展示选项发送任务摘要及裁决提示，标题勿含敏感信息。请核对接收方。\n", cfg.PushPlus.summary(), cfg.ReportMinutes)
 	}
 	if cfg.Notify != "" {
 		fmt.Println("已配置通知命令，请核对配置的 notify 及接收方。")

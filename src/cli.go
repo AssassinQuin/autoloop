@@ -43,6 +43,18 @@ func cmdRun(args []string) error {
 	if background || worker {
 		args = args[1:]
 	}
+	ticketDir := ""
+	if worker {
+		if len(args) == 0 || !ticketName.MatchString(args[0]) {
+			return fmt.Errorf("后台票据无效")
+		}
+		root, err := ticketRoot()
+		if err != nil {
+			return err
+		}
+		ticketDir = filepath.Join(root, args[0])
+		args = args[1:]
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(args) > 1 || len(args) == 1 && (strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-")) {
@@ -54,7 +66,7 @@ func cmdRun(args []string) error {
 	if worker {
 		fmt.Fprintf(os.Stderr, "AUTOLOOP_WORKER_PID %d\n", os.Getpid())
 	}
-	err := runObjective(ctx, cfgPath, strings.Join(args, ""), supervised)
+	err := runObjective(ctx, cfgPath, strings.Join(args, ""), supervised, ticketDir)
 	if supervised && err != nil && err != errDecisionRequired {
 		// 启动失败时配置或锁可能不可用，不触碰其他实例的现场。
 		emitDecision(NotifyEvent{Event: "stopped", Reason: "startup", ConfigPath: cfgPath, Detail: err.Error(), DecisionRequired: true, Question: decisionQuestion("startup"), NotifyStatus: "not_attempted"})
@@ -422,6 +434,7 @@ func cmdStatus(args []string) error {
 		}
 	}
 
+	r.inactive = active == nil || !matchesInstance(active, cfg, cfgPath)
 	if q.Goal == nil && cfg.Goal == nil {
 		if cfg.MinWindow > 0 {
 			fmt.Printf("队列自动补格 · 窗口 %d\n", cfg.MinWindow)
@@ -432,6 +445,7 @@ func cmdStatus(args []string) error {
 		}
 	}
 	if len(q.Cells) == 0 && q.Goal == nil {
+		fmt.Println(r.progressPanel(false))
 		fmt.Println("面板空（尚无任何格）")
 	} else {
 		fmt.Print(r.renderPanel())

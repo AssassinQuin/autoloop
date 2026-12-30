@@ -44,7 +44,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **通知（§16）**。自定义命令接收完整 JSON。ClawBot 和 PushPlus 只发送结构化摘要。ClawBot 私聊限绑定人查列表、查状态、按运行编号请求停止。AUTOLOOP_WX_LISTENER_WARNING 由主对话核实并决定是否打开监听，项目继续运行。变更接收方须重新确认，测试用模拟 HTTP，未获授权不执行 notify-test --send。通知异常写 notify-fail，保留主对话裁决。
 
-格边界核对已确认的配置和规范，变更后暂停等待新确认。报告频率可热改。
+格边界核对已确认的配置和规范，变更后暂停等待新确认。report_minutes 和 progress 展示项可热改，见 README。手机端仅允许限长标题、合规编号和驱动器生成的进度摘要，不得转发原始命令、日志、模型输出或提示词。
 
 **锁与停机**。每个项目目录同一时间仅运行一个实例，独立 worktree 各自运行。项目级 instance.guard 使用系统锁，保留文件，不手删。`RUN.lock` 记 pid；崩溃残留锁按 pid 存活探测收编或拒绝（`pid_unix.go`/`pid_windows.go`）。`STOP` 文件 = 格边界优雅停机。
 

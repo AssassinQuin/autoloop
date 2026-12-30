@@ -47,7 +47,7 @@ func TestBackgroundHandoff(t *testing.T) {
 			if code != 3 || !strings.Contains(out, "AUTOLOOP_DECISION_REQUIRED") || !strings.Contains(out, "evidence-required") {
 				t.Fatal(code, out)
 			}
-		} else if code != 0 || !strings.Contains(out, "退出码 0") || readQueue(t, wd).Cells[0].Status != "done" {
+		} else if code != 0 || !strings.Contains(out, "退出码 0") || !strings.Contains(out, "执行和验收均通过") || readQueue(t, wd).Cells[0].Status != "done" {
 			t.Fatal(code, out)
 		}
 		if code, _ = run("status", "--ticket", "../run-1"); code == 0 {

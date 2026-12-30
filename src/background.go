@@ -51,7 +51,7 @@ func startBackground(args []string) error {
 	}
 	defer events.Close()
 	// 只有子进程执行原有的审批、项目锁和队列逻辑。重定向所有标准流，避免宿主等管道关闭。
-	argv := append([]string{"-c", cfgPath, "run", "--supervised", "--background-worker"}, args...)
+	argv := append([]string{"-c", cfgPath, "run", "--supervised", "--background-worker", ticket}, args...)
 	cmd := exec.Command(exe, argv...)
 	cmd.Stdout, cmd.Stderr = log, events
 	detachDriver(cmd)
@@ -109,6 +109,11 @@ func ticketStatus(ticket string) error {
 	}
 	if err := scanner.Err(); err != nil {
 		return err
+	}
+	if data, e := os.ReadFile(filepath.Join(dir, "progress.txt")); e == nil {
+		fmt.Println(string(data))
+	} else if !os.IsNotExist(e) {
+		fmt.Fprintln(os.Stderr, "无法读取任务概述：", e)
 	}
 	if decision {
 		return errDecisionRequired

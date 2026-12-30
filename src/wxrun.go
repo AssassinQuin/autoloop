@@ -24,19 +24,12 @@ func (r *runner) wxSnapshot() error {
 	if r.wxRunDir == "" {
 		return nil
 	}
-	ev := NotifyEvent{Event: "report"}
-	for _, cell := range r.queue.Cells {
-		if cell.Status == "running" {
-			ev.CellID = cell.ID
-			break
-		}
-	}
-	_, summary := r.notificationText(ev, r.cfg.WXBot)
+	_, summary := r.notificationText(NotifyEvent{Event: "report"}, r.cfg.WXBot)
 	data, err := json.Marshal(wxRun{os.Getpid(), r.wxStarted, r.cfg.WXBot, r.runID, summary})
 	if err != nil {
 		return err
 	}
-	return wxWrite(r.wxRunDir, "status.json", data)
+	return writePrivateFile(r.wxRunDir, "status.json", data)
 }
 
 func (r *runner) registerWX() error {

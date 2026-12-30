@@ -16,6 +16,8 @@ import (
 // runner 持有一轮 run 的全部状态。queue 之外的字段不入盘（重启归零是可接受的口径：
 // 连续 infra 计数跨重启清零意味着重启本身就证明了进程断过一次）。
 type runner struct {
+	ticketDir        string
+	inactive         bool // status 未发现本配置的活动驱动
 	wxRunDir         string
 	wxListenerLast   string
 	wxStarted        int64
@@ -173,6 +175,7 @@ func (r *runner) applyOutcome(cell *Cell, oc outcome) string {
 }
 
 func (r *runner) journal(cell *Cell, kind, note string, tools []string, usage SessionUsage) {
+	cell.ResultSeq, cell.LastResult = r.queue.Attempts, kind
 	e := JournalEntry{Cell: cell.ID, Attempt: cell.Attempts, Kind: kind, Note: note, ToolsUsed: tools,
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
 		CacheReadInputTokens: usage.CacheReadInputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens}
@@ -442,6 +445,7 @@ func (r *runner) renderPanel() string {
 	if r.queue.Goal != nil {
 		b.WriteString(r.queue.Goal.panel())
 	}
+	fmt.Fprintln(&b, r.progressPanel(false))
 	fmt.Fprintf(&b, "面板（尝试 %d/%d，活格 %d，连续基础设施故障 %d）：\n",
 		r.queue.Attempts, r.cfg.MaxAttempts, r.queue.LiveCount(), r.consecutiveInfra)
 	if r.queue.InputTokens > 0 || r.queue.OutputTokens > 0 ||
@@ -613,9 +617,9 @@ func lastFailNote(cell *Cell) string {
 }
 
 // Run 是 run 子命令的入口：装载、锁、守护、主循环。
-func Run(ctx context.Context, cfgPath string) error { return runObjective(ctx, cfgPath, "", false) }
+func Run(ctx context.Context, cfgPath string) error { return runObjective(ctx, cfgPath, "", false, "") }
 
-func runObjective(ctx context.Context, cfgPath, objective string, supervised bool) (runErr error) {
+func runObjective(ctx context.Context, cfgPath, objective string, supervised bool, ticketDir string) (runErr error) {
 	cfg, err := LoadConfig(cfgPath)
 	if err != nil {
 		return err
@@ -646,7 +650,7 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 	if bad := unknownRoles(cfg, queue); len(bad) > 0 {
 		return fmt.Errorf("unknown agent role(s) in queue: %s", strings.Join(bad, ", "))
 	}
-	r := &runner{supervised: supervised, cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
+	r := &runner{ticketDir: ticketDir, supervised: supervised, cfg: cfg, queue: queue, workdir: cfg.Workdir, logf: func(f string, a ...any) {
 		fmt.Println(stampLog(f, a...))
 	}}
 	defer func() {
@@ -704,6 +708,7 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 	}
 	selfExe, _ := os.Executable()
 	// 启动即自报身份：排障时 journal 首行就能对上「哪份二进制在跑」
+	r.saveProgress()
 	r.logf("驱动器启动：版本 %s（commit %s）", driverVersion, driverHash)
 	r.logf("%s", capabilityReport(r.cfg))
 	r.exePath = selfExe
@@ -737,7 +742,7 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 			return err
 		}
 		if r.cfg.Goal == nil && r.cfg.MinWindow == 0 && len(r.queue.Cells) > 0 && r.queue.Next() == nil && r.queue.BlockedHead() == "" && r.queue.LiveCount() == 0 {
-			r.logf("队列已完成")
+			r.logf("队列已完成，原因：队列已排空，无待执行或阻塞任务。")
 			r.mobileNotify(NotifyEvent{Event: "queue-done"})
 			return nil
 		}
@@ -759,6 +764,12 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 		// 等待的每一轮顺带看定期报告到没到点（「定期」以格与等待轮为界）
 		if cfg.Admit != nil {
 			if err := WaitAdmit(ctx, *cfg.Admit, r.logf, func() {
+				if changed, err := r.refreshProgress(); err != nil {
+					r.notifyFail("", "进度配置读取失败："+err.Error())
+					return
+				} else if changed {
+					r.saveProgress()
+				}
 				if r.reportDue() {
 					r.sendReport()
 				}
@@ -843,13 +854,13 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 			return err
 		}
 		// 格级尝试数在 executeCell 入口自增——日志行打印的是即将开跑的那一次（+1）
-		r.logf("cell %s attempt %d: %s", cell.ID, cell.Attempts+1, cell.Title)
+		r.logf("cell %s attempt %d: %s · %s", cell.ID, cell.Attempts+1, cell.Title, taskAction(cell))
 
 		var before []Cell
 		if r.cfg.Goal == nil && cell.Kind != "plan" && cell.Kind != "refill" {
 			before = planTasks(r)
 		}
-		oc := r.executeCell(ctx, cell, selfExe)
+		oc := r.executeWithReports(ctx, cell, selfExe, queuePath)
 		// 普通队列允许外部补格。目标模式只接收通过结构校验的计划。
 
 		isSession := cell.Kind == "agent" || cell.Kind == "refill" || cell.Kind == "retro" || cell.Kind == "plan"
@@ -922,6 +933,9 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 			r.stopWithEvidence("standards", err.Error(), cell, oc.logPath)
 			return err
 		}
+		if cell.Status == "done" {
+			r.logf("任务 %s · %s · %s", cell.ID, cell.Title, resultReason(cell))
+		}
 		if stop != "" {
 			r.stopWithEvidence(stop, clipEvidence(oc.tail), cell, oc.logPath)
 			return nil
@@ -963,6 +977,7 @@ func (r *runner) saveQueue(path string) error {
 	if err := r.queue.Save(path); err != nil {
 		return fmt.Errorf("queue save: %w", err)
 	}
+	r.saveProgress()
 	if err := r.wxSnapshot(); err != nil {
 		r.notifyFail("", "微信进度更新失败："+err.Error())
 	}

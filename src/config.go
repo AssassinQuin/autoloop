@@ -69,6 +69,7 @@ type Config struct {
 	RetroEvery     int                  // 每完成 N 格插一格复盘；0=关（缺省）。全部项目级配置，autoloop.json 里的键
 	MaxRetros      int                  // 整次 run 复盘插入上限；0=不限（仍有全局 max_attempts 兜底）
 	Notify         string               // 通知命令；空=关。事件一行 JSON 从 stdin 交给它，cwd 在项目根
+	Progress       *ProgressConfig      `json:"-"` // 展示选项不参与执行约定编号
 	ReportMinutes  int                  // 定期进度报告墙钟间隔（分钟）；0=关
 	VerifyTimeout  time.Duration        // verify 墙钟上限；0=缺省 300s。长验收（两遍幂等脚本）按项目配大
 	Agents         map[string]*rawAgent // 角色注册表；worker/planner 内置角色可在此覆盖，模型分层也归这里
@@ -110,6 +111,7 @@ type rawConfig struct {
 	RetroEvery       *int                 `json:"retro_every"`
 	MaxRetros        *int                 `json:"max_retros"`
 	Notify           *string              `json:"notify"`
+	Progress         ProgressConfig       `json:"progress"`
 	ReportMinutes    *int                 `json:"report_minutes"`
 	VerifyTimeoutSec *int                 `json:"verify_timeout_sec"`
 	Agents           map[string]*rawAgent `json:"agents"` // 角色注册表：角色名 → agent 段的稀疏覆盖
@@ -169,6 +171,7 @@ func loadConfig(path string, inspect bool) (Config, error) {
 	}
 	var errs []string
 	var raw rawConfig
+	raw.Progress = defaultProgress()
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Config{}, fmt.Errorf("config: invalid JSON: %w", err)
 	}
@@ -181,7 +184,7 @@ func loadConfig(path string, inspect bool) (Config, error) {
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"standards_files": true, "quality_checks": true, "admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
-		"retro_every": true, "max_retros": true, "notify": true, "pushplus": true, "wxbot": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
+		"retro_every": true, "max_retros": true, "notify": true, "pushplus": true, "wxbot": true, "progress": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
 		"default_verify": true, "agents": true, "goal": true,
 	}
 	if _, legacy := keys["max_cost_usd"]; legacy {
@@ -207,6 +210,7 @@ func loadConfig(path string, inspect bool) (Config, error) {
 		value any
 		known map[string]bool
 	}{
+		{"progress", keys["progress"], map[string]bool{"current": true, "recent": true, "upcoming": true, "titles": true, "summary": true, "reasons": true}},
 		{"pushplus", keys["pushplus"], map[string]bool{"instance": true, "targets": true}},
 		{"agent", keys["agent"], globalAgentKnown},
 		{"goal", keys["goal"], map[string]bool{"require_distinct_models": true, "milestones": true, "defer_if_clean": true, "review": true, "task_checks": true, "objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
@@ -230,6 +234,9 @@ func loadConfig(path string, inspect bool) (Config, error) {
 			for k := range m {
 				if (k == "mcp_allow" || k == "subagent_mcp") && m[k] == nil {
 					errs = append(errs, n.name+"."+k+": null is not a policy")
+				}
+				if n.name == "progress" && m[k] == nil {
+					errs = append(errs, "progress."+k+": null is invalid")
 				}
 				if !n.known[k] {
 					errs = append(errs, fmt.Sprintf("%s: unknown key %q", n.name, k))
@@ -358,6 +365,13 @@ func loadConfig(path string, inspect bool) (Config, error) {
 	if raw.Notify != nil {
 		cfg.Notify = *raw.Notify // 空串与缺席同义：通知关
 	}
+	if value, ok := keys["progress"]; ok && value == nil {
+		errs = append(errs, "progress: expected object")
+	}
+	if raw.Progress.Recent < 0 || raw.Progress.Recent > 20 || raw.Progress.Upcoming < 0 || raw.Progress.Upcoming > 20 {
+		errs = append(errs, "progress.recent and progress.upcoming must be 0..20")
+	}
+	cfg.Progress = &raw.Progress
 	if raw.ReportMinutes != nil {
 		if *raw.ReportMinutes < 0 {
 			errs = append(errs, fmt.Sprintf("report_minutes: must be >= 0, got %d", *raw.ReportMinutes))
@@ -510,6 +524,7 @@ func reloadHot(cfg *Config, path string, checks ...func(Config) error) error {
 	cfg.MaxRetros = fresh.MaxRetros
 	cfg.MinWindow = fresh.MinWindow
 	cfg.Notify = fresh.Notify
+	cfg.Progress = fresh.Progress
 	cfg.ReportMinutes = fresh.ReportMinutes
 	cfg.Agents = fresh.Agents
 	cfg.Agent = base

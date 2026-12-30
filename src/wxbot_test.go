@@ -212,7 +212,7 @@ func TestWXListenerHealth(t *testing.T) {
 	wxMark(dir, "retrying")
 	check("重试", false)
 	b, err := json.Marshal(wxHeartbeat{os.Getpid(), "ready", time.Now().Add(-2 * time.Minute)})
-	if err != nil || wxWrite(dir, "listener.json", b) != nil {
+	if err != nil || writePrivateFile(dir, "listener.json", b) != nil {
 		t.Fatal("write heartbeat")
 	}
 	check("心跳超时", false)

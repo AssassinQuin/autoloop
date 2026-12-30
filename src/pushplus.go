@@ -91,6 +91,15 @@ func (r *runner) notificationText(ev NotifyEvent, instance string) (string, stri
 	if g := r.queue.Goal; g != nil {
 		fmt.Fprintf(&b, "\n规划 %d 轮，连续无进展 %d 轮", g.Rounds, g.Stalled)
 	}
+	if summary := r.progressPanel(true); summary != "" {
+		fmt.Fprintf(&b, "\n%s", summary)
+	}
+	if r.cfg.progressOptions().Reasons && ev.Event == "queue-done" {
+		b.WriteString("\n完成原因：队列已排空，无待执行或阻塞任务。")
+	}
+	if r.cfg.progressOptions().Reasons && ev.Event == "goal-done" {
+		b.WriteString("\n完成原因：最终验收已通过，目标达标。")
+	}
 	if pushName.MatchString(ev.CellID) {
 		fmt.Fprintf(&b, "\n任务 %s", ev.CellID)
 	}

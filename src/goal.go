@@ -473,7 +473,7 @@ func (r *runner) prepareGoal(ctx context.Context, path string) (bool, error) {
 func (r *runner) goalReport() string {
 	g := r.queue.Goal
 	var b strings.Builder
-	fmt.Fprintf(&b, "# 目标验收报告\n\n%s\n## 实测轨迹\n\n%s\n\n## 规划与执行\n", g.panel(), strings.Join(g.History, "\n\n"))
+	fmt.Fprintf(&b, "# 目标验收报告\n\n%s\n完成原因：最终验收通过，目标已达标。\n\n%s\n\n## 实测轨迹\n\n%s\n\n## 规划与执行\n", g.panel(), r.progressPanel(false), strings.Join(g.History, "\n\n"))
 	for _, c := range r.queue.Cells {
 		fmt.Fprintf(&b, "\n### %s · %s（%s）\n\n%s / %s\n\n", c.ID, c.Title, c.Status, roleFor(c), c.Kind)
 		if c.Summary != "" {

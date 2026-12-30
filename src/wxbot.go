@@ -68,7 +68,7 @@ func wxLogin(ctx context.Context, dir string, tr http.RoundTripper) error {
 	if err != nil {
 		return err
 	}
-	if err = wxWrite(dir, "login.png", img); err != nil {
+	if err = writePrivateFile(dir, "login.png", img); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, "login.png")

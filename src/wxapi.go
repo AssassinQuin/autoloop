@@ -163,27 +163,12 @@ func wxDir() (string, error) {
 	}
 	return filepath.Join(home, ".autoloop", "wxbot"), nil
 }
-func wxWrite(dir, name string, data []byte) error {
-	f, err := os.CreateTemp(dir, ".wx-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(dir, name))
-}
 func (s wxSession) save(dir string) error {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	return wxWrite(dir, "session.json", data)
+	return writePrivateFile(dir, "session.json", data)
 }
 func wxLoad(dir string) (wxSession, error) {
 	var s wxSession

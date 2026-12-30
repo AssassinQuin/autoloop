@@ -99,7 +99,7 @@ func (r *runner) notifyCell(event string, cell *Cell, oc outcome) {
 		Attempt: cell.Attempts, InputTokens: oc.usage.InputTokens, OutputTokens: oc.usage.OutputTokens, Tail: oc.tail})
 }
 
-// reportDue 定期报告到点判断：report_minutes=0 关。「定期」以格为界（驱动器单线程，
+// reportDue 定期报告到点判断：report_minutes=0 关。长任务由计时器报告，
 // 零模型调用）——调用点在每格结束与 admit 等待循环每轮。
 func (r *runner) reportDue() bool {
 	return r.cfg.ReportMinutes > 0 && !r.lastReport.IsZero() &&
@@ -137,6 +137,7 @@ func (r *runner) stopWithEvidence(reason, detail string, cell *Cell, logPath str
 	path := filepath.Join(r.workdir, "NEEDS-ATTENTION.md")
 	question := decisionQuestion(reason)
 	r.decisionRequired = question != ""
+	r.saveProgress()
 	ev := NotifyEvent{Event: "stopped", Reason: reason, Detail: detail, Question: question, DecisionRequired: r.decisionRequired,
 		AttentionPath: path, ConfigPath: r.cfgAbsPath, LogPath: logPath, InputTokens: r.queue.InputTokens, OutputTokens: r.queue.OutputTokens}
 	if cell != nil {
@@ -173,4 +174,73 @@ func emitDecision(ev NotifyEvent) {
 	ev.Title = clipEvidence(ev.Title)
 	payload, _ := json.Marshal(ev)
 	fmt.Fprintf(os.Stderr, "AUTOLOOP_DECISION_REQUIRED %s\n", payload)
+}
+
+// 任务执行中只刷新展示选项，绝不从新配置接管通知命令、接收方或执行权限。
+func (r *runner) refreshProgress() (bool, error) {
+	if r.cfgAbsPath == "" {
+		return false, nil
+	}
+	fresh, err := LoadConfig(r.cfgAbsPath)
+	if err != nil {
+		return false, err
+	}
+	changed := r.cfg.progressOptions() != fresh.progressOptions() || r.cfg.ReportMinutes != fresh.ReportMinutes
+	r.cfg.Progress, r.cfg.ReportMinutes = fresh.Progress, fresh.ReportMinutes
+	return changed, nil
+}
+
+// 由已落盘的队列生成快照，不并发读取执行器正在修改的任务。
+func (r *runner) executeWithReports(ctx context.Context, cell *Cell, selfExe, queuePath string) outcome {
+	if r.ticketDir == "" && r.cfg.Notify == "" && r.cfg.WXBot == "" && r.cfg.PushPlus == nil {
+		oc := r.executeCell(ctx, cell, selfExe)
+		if _, err := r.refreshProgress(); err != nil {
+			r.notifyFail(cell.ID, "进度配置读取失败："+err.Error())
+		}
+		return oc
+	}
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	reports := *r
+	result := make(chan outcome, 1)
+	go func() { result <- r.executeCell(ctx, cell, selfExe) }()
+	lastError := ""
+	for {
+		select {
+		case oc := <-result:
+			r.lastReport = reports.lastReport
+			if _, err := r.refreshProgress(); err != nil && err.Error() != lastError {
+				r.notifyFail(cell.ID, "进度配置读取失败："+err.Error())
+			}
+			return oc
+		case <-ctx.Done():
+			return <-result
+		case <-ticker.C:
+			changed, err := reports.refreshProgress()
+			if err != nil {
+				if err.Error() != lastError {
+					reports.notifyFail(cell.ID, "进度配置读取失败："+err.Error())
+					lastError = err.Error()
+				}
+				continue
+			}
+			lastError = ""
+			if !changed && !reports.reportDue() {
+				continue
+			}
+			q, err := LoadQueue(queuePath)
+			if err != nil {
+				reports.notifyFail(cell.ID, "读取进度失败："+err.Error())
+				continue
+			}
+			reports.queue = q
+			reports.saveProgress()
+			if err := reports.wxSnapshot(); err != nil {
+				reports.notifyFail(cell.ID, "微信进度更新失败："+err.Error())
+			}
+			if reports.reportDue() {
+				reports.sendReport()
+			}
+		}
+	}
 }

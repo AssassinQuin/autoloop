@@ -89,7 +89,7 @@ autoloop/
 
 **项目约定**
 
-init 生成草案，review 只读取并展示。主对话补充相关项目实例与用户偏好来源，收到明确确认才用 confirm 记录工作目录内的 approval.id。编号覆盖有效配置（报告频率除外）、目标或普通任务定义、绑定、内置和发行规则、根目录 AGENTS.md、CLAUDE.md、coding-rules.md、CONTRIBUTING.md、standards_files 和全局及角色规则。执行进度和目标模式生成的阶段不参与计算。普通队列任务增删会改变下次启动的编号。
+init 生成草案，review 只读取并展示。主对话补充相关项目实例与用户偏好来源，收到明确确认才用 confirm 记录工作目录内的 approval.id。编号覆盖有效配置（报告频率和 progress 展示项除外）、目标或普通任务定义、绑定、内置和发行规则、根目录 AGENTS.md、CLAUDE.md、coding-rules.md、CONTRIBUTING.md、standards_files 和全局及角色规则。执行进度和目标模式生成的阶段不参与计算。普通队列任务增删会改变下次启动的编号。
 
 run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预检先于基线和任务。监督模式开发者末行 AUTOLOOP_CHECKS JSON 必含 goal、code、comments、docs、tests、process 的具体证据，缺项按失败处理。quality_checks 按键排序，每项写入 journal，阻止未通过检查的交付。规划和审阅沿用各自协议。
 
@@ -213,7 +213,7 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 21. verify 红因显性化：超时红记 `verify timeout (limit X)`，与退出码红区分——裸 exit=-1 与真失败同码曾把可配性问题伪装成普通红格，三连红才挖出根因。（2026-12-29 流程复盘裁决）
 22. 运行参数快照进每格提示词：verify 上限、角色与执行器、驱动器版本与 commit 随提示词注入——格子判断红因与预算、确认「哪份二进制在跑」以发车时点参数为准，不凭过期 journal 认知行动（attempt-4 凭旧认知 giveup 实证）。（2026-12-29 流程复盘裁决）
 24. 运行中二进制被换=提示档：格边界对一次文件身份（size+mtime），发现被换只播报（日志 + notify 事件 `binary-swapped`），同一份新文件只播一次；不自重启（Windows 无 exec、无人值守自重启失败=循环断），停机后下次 run 生效。自重启档等真实出现「跨天长跑必须无缝吃新版」需求再议。（负责人 2026-12-29 指令「做①提示档」）
-23. 运行中报告频率可热改，执行规范变化时停下重新确认。
+23. 运行中报告频率和 progress 展示项可热改，执行规范变化时停下重新确认。
 
 **设计者自定的事项**（实现者检查提出，按现有规则定下，负责人可改）
 
@@ -269,7 +269,7 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 
 自定义 notify 命令经 stdin 接收完整 JSON。wxbot 和 pushplus 独立发送白名单摘要。未配置任何出口时关闭通知。接入与测试见 README 的个人微信通知。审核时展示实例和接收别名，目标变化需要重新确认。
 
-**PushPlus 推送**。从用户主目录按别名读取 token。每次运行生成独立编号，驱动日志、个人微信和停机裁决事件可按 instance 和 run_id 关联。启动和固定队列完成单独发微信，其余选取 report、stopped、goal-done。只发进度计数、受限格式的任务编号和本地生成的原因与提示。固定 HTTPS 地址，不跟随重定向，单次最多 6 秒，各目标共用 30 秒预算。分别检查 HTTP 状态和平台 code，失败不回显响应正文。accepted 只表示平台受理，partial 表示部分失败。
+**PushPlus 推送**。从用户主目录按别名读取 token。每次运行生成独立编号，驱动日志、个人微信和停机裁决事件可按 instance 和 run_id 关联。启动和固定队列完成单独发微信，其余选取 report、stopped、goal-done。按 progress 设置发送进度计数、限长标题、受限格式的任务编号和本地生成的概述、原因与提示。固定 HTTPS 地址，不跟随重定向，单次最多 6 秒，各目标共用 30 秒预算。分别检查 HTTP 状态和平台 code，失败不回显响应正文。accepted 只表示平台受理，partial 表示部分失败。
 
 **ClawBot 私聊**。每个系统用户共享一个 iLink 收件锁。扫码后用同账号私聊配对。监听校验发送人、会话和时间，两分钟内的私聊文本按消息编号去重。列表和状态读取 runs 下的活动摘要，停止请求仅在对应的 16 位十六进制运行编号目录内独占创建 STOP。驱动在任务边界检查，退出后注销。续跑、改目标或追加预算交主对话裁决。禁止把聊天内容拼成 shell 命令。
 
@@ -281,7 +281,8 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 - `cell-red`：格子红，带验证输出尾部；达到 `max_retries` 的 blocked 归入下一类。
 - `stopped`：任一停机（拦停、二连故障、放弃通道、队列保存/重读失败、`max_attempts`），带原因与面板。
 - `retro`：复盘结束，带改动摘要（第 15 节）。
-- `report`：定期进度报告——当前面板 + 最近几条 journal。墙钟间隔 `report_minutes`（配置，0=关）；驱动器单线程，「定期」以格为界：每格结束与 admit 等待循环每轮检查间隔，超了就发。纯驱动器动作，零模型调用，不破目标 3。
+- `report` 定期进度报告。长任务中每 5 秒检查报告配置和到期时间，读取已保存的队列快照。任务边界和准入等待时补查。只热载 report_minutes 和 progress，通知命令、接收方和权限不随此检查更新。报告不调用模型。
+- 状态面板、后台票据 progress.txt 和微信共用进度摘要。按任务最后一次执行序号 result_seq 排序，last_result 区分退回、无可补任务和最终验收等结果。原始执行记录以本机队列和 journal 为准。展示字段见 README。
 
 **主对话裁决**。可恢复的错误先走原有重试和修订。需要裁决的停机先写现场，再发带 decision_required、question 的 stopped 通知，并在 stderr 返回 AUTOLOOP_DECISION_REQUIRED 和单行 JSON。监督模式退出 3，启动失败时直接返回请求，避免触碰其他实例。正常排空、stop-file 和 stop_if 命中不触发裁决。监督模式遇 GIVEUP 不自动搁置，热载或重读失败停机，stop_if 只有退出 1 才表示继续。主对话不阻塞等待。当前轮内的通知不能替代跨轮回传。
 
@@ -289,7 +290,7 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 
 **失败处理**：通知命令失败或超时不停循环——通知不是闸门；但记 journal（类别 `notify-fail`）并打一行日志，不静默。
 
-**自定义通知**。配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`input_tokens`、`output_tokens`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；检查点在每格结束与 admit 等待循环每轮。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
+**自定义通知**。配置键 `notify`（顶层命令串，空=关）与 `report_minutes`（顶层分钟数，0=关）。事件一行 JSON 从 stdin 进命令，字段：`event`、`cell_id`、`title`、`attempt`、`input_tokens`、`output_tokens`（格级事件=本格会话用量，stopped/report=队列累计）、`tail`、`reason`、`detail`、`panel`；cwd=项目根，走配置的 shell，30 秒硬超时。report 时钟起点 = run 启动时刻，内存态（重启重算）；长任务执行期间、每格结束与 admit 等待循环每轮检查。`status` 露出「通知：…」与「复盘：…」两行，关了明说。
 
 ## 17. 版本、分发与更新
 

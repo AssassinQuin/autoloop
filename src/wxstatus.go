@@ -18,7 +18,7 @@ type wxHeartbeat struct {
 func wxMark(dir, state string) {
 	data, err := json.Marshal(wxHeartbeat{os.Getpid(), state, time.Now()})
 	if err == nil {
-		err = wxWrite(dir, "listener.json", data)
+		err = writePrivateFile(dir, "listener.json", data)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "微信监听状态写入失败：", err)

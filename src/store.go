@@ -23,6 +23,8 @@ const logTimeLayout = "2006-01-02 15:04:05"
 // Status: pending/running/done/red/blocked/deferred/measuring/evaluated/superseded——只有驱动器写。
 type Cell struct {
 	session    *sessionRef
+	ResultSeq  int      `json:"result_seq,omitempty"`
+	LastResult string   `json:"last_result,omitempty"`
 	TaskType   string   `json:"task_type,omitempty"`
 	ReviewOf   string   `json:"review_of,omitempty"`
 	Revision   int      `json:"revision,omitempty"`
@@ -290,4 +292,20 @@ func firstFragment(s string) string {
 		s = s[:40]
 	}
 	return strings.ReplaceAll(s, "\n", " ")
+}
+
+func writePrivateFile(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, ".private-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, name))
 }
