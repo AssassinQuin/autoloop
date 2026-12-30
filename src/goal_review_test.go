@@ -15,6 +15,8 @@ func TestE2EGoalReviewRevision(t *testing.T) {
  "verify":"echo final >> calls; echo SCORE=1; test -f approved",
  "checks":{"py":"echo python >> calls; test -s stage","go":"echo wrong >> calls","all":"echo regression >> calls; touch approved"},
  "task_checks":{"python":"py","go":"go"},
+ "task_preflight":{"python":"echo pre >> calls; test -f ready"},
+ "task_prepare":{"python":"echo prepare >> calls; cp generated stage"},
  "review":{"agent":"reviewer","regression":"all","snapshot":"cat stage","max_revisions":1}}`)
 	script := `#!/bin/sh
 set -e
@@ -25,6 +27,8 @@ if grep -q '编号：goal-plan-' prompt; then
 elif grep -q '当前角色：reviewer' prompt; then
  echo review >> calls
  if grep -q v2 stage; then
+  grep -q "上轮退回快照：v1" prompt
+  grep -q "缺少边界证据" prompt
   echo '{"type":"result","result":"{\"verdict\":\"approve\",\"reason\":\"通过\"}"}'
  else
   echo '{"type":"result","result":"{\"verdict\":\"revise\",\"reason\":\"缺少边界证据\"}"}'
@@ -33,15 +37,24 @@ else
  echo dev >> calls
  if test -e stage; then
   grep -q '缺少边界证据' prompt
-  echo v2 > stage
+  echo v2 > generated
  else
-  echo v1 > stage
+  echo v1 > generated
   touch .autoloop/state/workdir/STOP
  fi
  echo '{"type":"result","result":"已暂存"}'
 fi
 `
 	if err := os.WriteFile(filepath.Join(root, "fake-claude"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if runDriver(t, bin, path) == 0 {
+		t.Fatal("preflight should stop")
+	}
+	if q := readQueue(t, wd); q.Attempts != 1 || q.Next() == nil || q.Next().Attempts != 0 {
+		t.Fatalf("preflight consumed budget: %+v", q)
+	}
+	if err := os.WriteFile(filepath.Join(root, "ready"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if runDriver(t, bin, path) != 0 {
@@ -56,7 +69,7 @@ fi
 	}
 	q = readQueue(t, wd)
 	data, _ := os.ReadFile(filepath.Join(root, "calls"))
-	if !q.Goal.Achieved || q.Goal.Rounds != 1 || q.Goal.Stalled != 0 || strings.Join(strings.Fields(string(data)), " ") != "final plan dev python review dev python review regression final" {
+	if !q.Goal.Achieved || q.Goal.Rounds != 1 || q.Goal.Stalled != 0 || strings.Join(strings.Fields(string(data)), " ") != "final plan pre pre dev prepare python review pre dev prepare python review regression final" {
 		t.Fatalf("%+v %s", q.Goal, data)
 	}
 }
@@ -109,7 +122,7 @@ func TestGoalReviewGuards(t *testing.T) {
 		}
 	}
 	c.Snapshot = "v1"
-	if kind, _ := r.checkStage(ctx, c, approve); kind != "revise" {
+	if kind, _ := r.checkStage(ctx, c, approve); kind != "host-blocked" {
 		t.Fatal(kind)
 	}
 	if stop := r.advanceReview(c, outcome{kind: "revise"}); stop != "review-limit" || c.Status != "blocked" {
@@ -126,6 +139,14 @@ func TestGoalReviewGuards(t *testing.T) {
 func TestGoalReviewRouting(t *testing.T) {
 	r := testRunner(t)
 	g := GoalConfig{Objective: "test", Verify: "final", Checks: map[string]string{"unit": "unit", "all": "all"}, TaskChecks: map[string]string{"service": "unit"}, Review: &ReviewConfig{Agent: "audit", Regression: "all", Snapshot: "echo v1"}}
+	for _, bad := range []GoalConfig{
+		{TaskChecks: g.TaskChecks, Checks: g.Checks, TaskPreflight: map[string]string{"other": "true"}},
+		{TaskChecks: g.TaskChecks, Checks: g.Checks, TaskPrepare: map[string]string{"service": " "}},
+	} {
+		if err := bad.validateWorkflow(); err == nil {
+			t.Fatal("accepted invalid task hook")
+		}
+	}
 	if err := g.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -220,5 +241,23 @@ func TestGoalModelSeparation(t *testing.T) {
 		if (err == nil) != tc.valid || err != nil && !strings.Contains(err.Error(), "require_distinct_models") {
 			t.Errorf("%s: %v", tc.extra, err)
 		}
+	}
+}
+
+func TestTaskPrepareBlocksQuality(t *testing.T) {
+	cfg, exe := fakeEnv(t, `{"type":"result","result":"ready"}`, "0")
+	cfg.Goal = &GoalConfig{TaskPrepare: map[string]string{"code": "echo missing-fixture; exit 1"}}
+	cfg.QualityChecks = map[string]string{"later": "echo unexpected"}
+	r := runner{cfg: cfg, queue: &Queue{}}
+	c := agentCell()
+	c.TaskType = "code"
+	oc := r.executeCell(context.Background(), c, exe)
+	data, err := os.ReadFile(filepath.Join(cfg.Workdir, "journal.jsonl"))
+	if err != nil || oc.kind != "host-blocked" || !strings.Contains(oc.tail, "missing-fixture") || !strings.Contains(string(data), "task-prepare") || strings.Contains(string(data), "quality-check") {
+		t.Fatalf("%+v %s %v", oc, data, err)
+	}
+	var output strings.Builder
+	if err := reportModels(cfg.Workdir, &output); err != nil || !strings.Contains(output.String(), "交付准备 1") {
+		t.Fatal(err, output.String())
 	}
 }

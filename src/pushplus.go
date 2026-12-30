@@ -73,68 +73,138 @@ func (r *runner) notificationText(ev NotifyEvent, instance string) (string, stri
 		label = "待裁决"
 	}
 	title := "AutoLoop · " + instance + " · " + label
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n运行编号 %s\n", title, r.runID)
-	if ev.Event == "test" {
-		return title, b.String() + "测试消息，无任务执行。"
+	icon := map[string]string{"started": "▶️", "report": "📊", "queue-done": "✅", "goal-done": "✅", "stopped": "⏸️", "test": "🔔"}[ev.Event]
+	if ev.DecisionRequired {
+		icon = "🟠"
 	}
-	done, total := 0, 0
-	for _, c := range r.queue.Cells {
-		if c.Kind == "run" || c.Kind == "agent" {
-			total++
-			if c.Status == "done" {
-				done++
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s · %s", icon, instance, label)
+	switch ev.Event {
+	case "test":
+		b.WriteString("\n\n测试消息，无任务执行。")
+	case "stopped":
+		b.WriteString(r.mobileStop(ev))
+	default:
+		if panel := r.progressPanel(true); panel != "" {
+			fmt.Fprintf(&b, "\n\n%s", panel)
+		}
+		if r.cfg.progressOptions().Reasons {
+			switch ev.Event {
+			case "queue-done":
+				b.WriteString("\n\n队列已排空，无待执行或阻塞任务。")
+			case "goal-done":
+				b.WriteString("\n\n最终验收已通过。")
 			}
 		}
 	}
-	fmt.Fprintf(&b, "已完成 %d/%d 项，共尝试 %d 次", done, total, r.queue.Attempts)
-	if g := r.queue.Goal; g != nil {
-		fmt.Fprintf(&b, "\n规划 %d 轮，连续无进展 %d 轮", g.Rounds, g.Stalled)
-	}
-	if summary := r.progressPanel(true); summary != "" {
-		fmt.Fprintf(&b, "\n%s", summary)
-	}
-	if r.cfg.progressOptions().Reasons && ev.Event == "queue-done" {
-		b.WriteString("\n完成原因：队列已排空，无待执行或阻塞任务。")
-	}
-	if r.cfg.progressOptions().Reasons && ev.Event == "goal-done" {
-		b.WriteString("\n完成原因：最终验收已通过，目标达标。")
-	}
-	if pushName.MatchString(ev.CellID) {
-		fmt.Fprintf(&b, "\n任务 %s", ev.CellID)
-	}
-	if ev.Attempt > 0 {
-		fmt.Fprintf(&b, " · 第 %d 次尝试", ev.Attempt)
-	}
-	if ev.Event == "stopped" {
-		reason := map[string]string{
-			"max_retries":      "验收失败，重试次数已用完",
-			"max_attempts":     "任务尝试次数已达上限",
-			"infra-2":          "连续两次执行环境异常",
-			"blocked-head":     "队首任务仍被阻塞",
-			"giveup":           "执行角色报告无法继续",
-			"stop-file":        "收到停止请求",
-			"stop_if":          "命中停止条件",
-			"queue-empty":      "队列已排空",
-			"goal-stalled":     "目标连续无进展",
-			"goal-round-limit": "规划轮次已达上限",
-			"goal-error":       "目标验收或规划异常",
-			"standards":        "执行约定或任务发生变化，需复核",
-			"preflight":        "项目预检失败",
-			"machine-guard":    "机器准入检查失败",
-			"queue-save":       "队列保存失败",
-			"queue-reload":     "重新读取队列失败",
-			"stop-check-error": "停止条件检查异常",
-		}[ev.Reason]
-		if reason == "" {
-			reason = "请检查本地运行记录"
+	b.WriteString("\n\nAutoLoop")
+	if ev.Event != "test" {
+		if ev.Event != "stopped" {
+			done, total := 0, 0
+			for _, c := range r.queue.Cells {
+				if c.Kind == "run" || c.Kind == "agent" {
+					total++
+					if c.Status == "done" {
+						done++
+					}
+				}
+			}
+			if total > 0 {
+				fmt.Fprintf(&b, " · 已完成 %d/%d 步", done, total)
+			}
 		}
-		fmt.Fprintf(&b, "\n原因：%s", reason)
-		if ev.DecisionRequired {
-			fmt.Fprintf(&b, "\n%s\n详情见主对话和 NEEDS-ATTENTION.md。", decisionQuestion(ev.Reason))
+		fmt.Fprintf(&b, " · 共尝试 %d 次", r.queue.Attempts)
+		if g := r.queue.Goal; g != nil && ev.Event != "stopped" {
+			fmt.Fprintf(&b, "\n规划 %d 轮", g.Rounds)
+			if g.Stalled > 0 {
+				fmt.Fprintf(&b, " · 连续无进展 %d 轮", g.Stalled)
+			}
 		}
 	}
+	fmt.Fprintf(&b, "\n运行编号 %s", r.runID)
 	return title, b.String()
+}
+
+// 停机提醒只展示本次阻塞。证据与路径留在本机，外发标题仍走进度面板的过滤规则。
+func (r *runner) mobileStop(ev NotifyEvent) string {
+	var b strings.Builder
+	opts := r.cfg.progressOptions()
+	var task *Cell
+	for _, c := range r.queue.Cells {
+		if c.ID == ev.CellID && ev.CellID != "" {
+			task = c
+			break
+		}
+	}
+	if opts.Current {
+		if task != nil {
+			name := progressName(task, opts.Titles, true)
+			if task.ReviewOf != "" && ev.Reason == "review-limit" {
+				name = strings.TrimPrefix(name, "审阅 ")
+			}
+			fmt.Fprintf(&b, "\n%s", name)
+		} else if pushName.MatchString(ev.CellID) {
+			fmt.Fprintf(&b, "\n%s", ev.CellID)
+		}
+	}
+	reason := map[string]string{
+		"review-preflight":      "快照或审阅证据不可用，尚未启动审阅",
+		"review-limit":          "审阅未通过，已达到修订上限",
+		"repeat-failure":        "连续 3 次出现相同问题，已暂停重试",
+		"host-blocked":          "宿主检查受阻，已暂停执行",
+		"evidence-missing":      "补查后仍缺少审阅证据，未退回开发",
+		"review-source-missing": "找不到对应的开发任务，无法安排修订",
+		"startup":               "启动检查未通过",
+		"config-reload":         "配置重载失败",
+		"max_retries":           "验收失败，重试次数已用完",
+		"max_attempts":          "任务尝试次数已达上限",
+		"infra-2":               "连续两次执行环境异常",
+		"blocked-head":          "队首任务仍被阻塞",
+		"giveup":                "执行角色报告无法继续",
+		"stop-file":             "收到停止请求",
+		"stop_if":               "命中停止条件",
+		"queue-empty":           "队列已排空",
+		"goal-stalled":          "目标连续无进展",
+		"goal-round-limit":      "规划轮次已达上限",
+		"goal-error":            "目标验收或规划异常",
+		"standards":             "执行约定或任务发生变化，需复核",
+		"preflight":             "项目预检失败",
+		"machine-guard":         "机器准入检查失败",
+		"queue-save":            "队列保存失败",
+		"queue-reload":          "重新读取队列失败",
+		"stop-check-error":      "停止条件检查异常",
+	}[ev.Reason]
+	if reason == "" {
+		reason = "请在主对话查看停机记录"
+	}
+	if ev.Reason == "host-blocked" && task != nil {
+		if detail := map[string]string{"permission": "当前任务缺少必要权限", "infra": "验收环境异常", "protocol": "验收结果格式不符合约定", "artifact": "交付物未准备好", "snapshot": "验收快照异常", "evidence": "审阅证据获取失败"}[task.Category]; detail != "" {
+			reason = detail
+		}
+	}
+	if ev.Reason == "review-limit" && task != nil && task.Revision > 0 {
+		reason = fmt.Sprintf("已修订 %d 次，仍未通过审阅，已达上限", task.Revision)
+	} else if ev.Reason == "max_retries" && ev.Attempt > 0 {
+		reason = fmt.Sprintf("第 %d 次尝试未通过验收，重试次数已用完", ev.Attempt)
+	}
+	fmt.Fprintf(&b, "\n\n%s。", reason)
+	if ev.DecisionRequired {
+		next := "请在主对话核对原因，决定如何恢复。"
+		switch ev.Reason {
+		case "evidence-missing":
+			next = "请在主对话补齐快照证据，再安排复审。"
+		case "repeat-failure":
+			next = "请在主对话核对根因，调整修复方式。"
+		case "review-limit":
+			next = "请在主对话选择下一步\n追加修订、调整范围或终止任务。"
+		case "max_attempts", "goal-round-limit", "goal-stalled":
+			next = "请在主对话决定是否追加预算、调整计划或终止。"
+		case "preflight", "infra-2", "machine-guard":
+			next = "请在主对话检查运行环境，再决定是否续跑。"
+		}
+		b.WriteString("\n\n" + next)
+	}
+	return b.String()
 }
 
 // 不跟随重定向，不回显响应内容。code 200 只代表平台受理。

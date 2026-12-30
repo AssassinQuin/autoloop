@@ -20,6 +20,7 @@ type AgentCfg struct {
 	TransportProvider string              `json:"transport_provider,omitempty"`
 	RetryModel        string              `json:"retry_model"`
 	ContextChars      int                 `json:"context_chars"`
+	ResumeInputLimit  int64               `json:"resume_input_limit,omitempty"`
 	SubagentMCP       map[string][]string `json:"subagent_mcp"`
 	SubagentModels    map[string]string   `json:"subagent_models"`
 	Provider          string              `json:"provider"`
@@ -122,6 +123,7 @@ type rawAgent struct {
 	TransportProvider *string             `json:"transport_provider"`
 	RetryModel        *string             `json:"retry_model"`
 	ContextChars      *int                `json:"context_chars"`
+	ResumeInputLimit  *int64              `json:"resume_input_limit,omitempty"`
 	SubagentMCP       map[string][]string `json:"subagent_mcp"`
 	SubagentModels    map[string]string   `json:"subagent_models"`
 	Provider          *string             `json:"provider"`
@@ -145,7 +147,7 @@ var agentKnownKeys = map[string]bool{
 	"transport": true, "transport_provider": true, "provider": true, "sandbox": true, "cmd": true, "max_turns": true, "permission_mode": true, "allowed_tools": true,
 	"disallowed_tools": true, "extra_args": true, "max_wall_minutes": true,
 	"quiet_minutes": true, "model": true, "mcp_allow": true, "bundled_skills": true,
-	"rules_file": true, "retry_model": true, "context_chars": true, "subagent_models": true, "subagent_mcp": true,
+	"rules_file": true, "retry_model": true, "context_chars": true, "resume_input_limit": true, "subagent_models": true, "subagent_mcp": true,
 }
 
 type rawAdmit struct {
@@ -213,7 +215,7 @@ func loadConfig(path string, inspect bool) (Config, error) {
 		{"progress", keys["progress"], map[string]bool{"current": true, "recent": true, "upcoming": true, "titles": true, "summary": true, "reasons": true}},
 		{"pushplus", keys["pushplus"], map[string]bool{"instance": true, "targets": true}},
 		{"agent", keys["agent"], globalAgentKnown},
-		{"goal", keys["goal"], map[string]bool{"require_distinct_models": true, "milestones": true, "defer_if_clean": true, "review": true, "task_checks": true, "objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
+		{"goal", keys["goal"], map[string]bool{"require_distinct_models": true, "milestones": true, "defer_if_clean": true, "review": true, "task_checks": true, "task_preflight": true, "task_prepare": true, "objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
 		{"admit", keys["admit"], map[string]bool{
 			"cmd": true, "interval_sec": true, "max_wait_sec": true,
 		}},
@@ -222,7 +224,7 @@ func loadConfig(path string, inspect bool) (Config, error) {
 		if review, ok := goal["review"].(map[string]any); ok {
 			for k := range review {
 				switch k {
-				case "agent", "regression", "snapshot", "max_revisions":
+				case "agent", "regression", "snapshot", "evidence", "max_revisions":
 				default:
 					errs = append(errs, "goal.review: unknown key "+k)
 				}
@@ -540,6 +542,9 @@ func agentErrors(path string, a AgentCfg, raw *rawAgent) []string {
 	}
 	if err := validateMCPPolicy(a); err != nil {
 		problem(err.Error())
+	}
+	if a.ResumeInputLimit < 0 {
+		problem("resume_input_limit: must be >= 0")
 	}
 	if a.ContextChars < 0 {
 		problem("context_chars: must be >= 0")

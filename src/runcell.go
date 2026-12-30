@@ -40,14 +40,19 @@ func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass 
 	}
 	if cmdCode == 0 && !cmdTimedOut {
 		if err := runQuality(ctx, cfg, cell.ID, attempt); err != nil {
+			if failure, ok := err.(checkResult); ok {
+				cell.Category = failure.category
+			}
 			logPath, _ = WriteLog(cfg.Workdir, cell.ID, attempt, "run: "+cell.Cmd, append(cmdOut, []byte("\n"+err.Error())...), nil, time.Since(started))
 			return false, err.Error(), logPath
 		}
 	}
-	verifyOut, verifyCode, verifyTimedOut, _ := RunViaShellCtx(ctx, shell, cell.Verify, root, envSlice(cfg.Env), verifyTimeout(cfg))
+	v := hostCheck(ctx, cfg, cell.ID, attempt, "verify", "verify", cell.Verify, nil)
+	verifyOut, verifyCode, verifyTimedOut := v.raw, v.code, v.timeout
+	cell.Category = v.category
 
-	pass = cmdCode == 0 && !cmdTimedOut && verifyCode == 0 && !verifyTimedOut
-	tail = lastLines(string(verifyOut), 20)
+	pass = cmdCode == 0 && !cmdTimedOut && verifyCode == 0 && v.category == ""
+	tail = lastLines(v.text, 20)
 	// 失败时把退出信息补进尾部——验证的证据必须自带为什么没过
 	if !pass {
 		var why []string
@@ -63,7 +68,7 @@ func RunRunCell(ctx context.Context, cfg Config, cell *Cell, attempt int) (pass 
 	if pass {
 		verdict = "verify: pass"
 	}
-	combined := string(cmdOut) + "\n--- verify ---\n" + string(verifyOut) + "\n" + verdict + "\n"
+	combined := string(cmdOut) + "\n--- verify ---\n" + verifyOut + "\n" + verdict + "\n"
 	var exitPtr *int
 	if !cmdTimedOut && !verifyTimedOut {
 		code := cmdCode

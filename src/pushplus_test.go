@@ -144,3 +144,34 @@ func TestPushPlusDelivery(t *testing.T) {
 		t.Fatal("bad response")
 	}
 }
+
+func TestMobileReviewLimit(t *testing.T) {
+	r := testRunner(t)
+	r.runID = "a74f5837e38b6a1d"
+	c := &Cell{ID: "goal-1-1-r3-review", Kind: "agent", Status: "blocked", Title: "审阅 C01 支持显式受影响包检查", ReviewOf: "goal-1-1-r3", Revision: 3, Note: "private log"}
+	r.queue = &Queue{Cells: []*Cell{c}, Attempts: 9}
+	ev := NotifyEvent{Event: "stopped", DecisionRequired: true, Reason: "review-limit", CellID: c.ID, Attempt: 1, Detail: "private detail", Title: "private title"}
+	_, body := r.notificationText(ev, "GoCI")
+	t.Log("\n" + body)
+	for _, want := range []string{"GoCI · 待裁决\nC01 支持显式受影响包检查\n\n", "已修订 3 次", "主对话", "共尝试 9 次", "运行编号 " + r.runID} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("want %q in %q", want, body)
+		}
+	}
+	for _, bad := range []string{"private", "最近", "接下来", "第 1 次", "goal-1", "请检查本地运行记录", "已完成"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("unexpected %q in %q", bad, body)
+		}
+	}
+	r.cfg.Progress = &ProgressConfig{Current: true}
+	_, body = r.notificationText(ev, "GoCI")
+	if strings.Contains(body, "C01") || !strings.Contains(body, c.ID) {
+		t.Fatal(body)
+	}
+	c.Title = c.Note
+	r.cfg.Progress = nil
+	_, body = r.notificationText(ev, "GoCI")
+	if strings.Contains(body, "private") {
+		t.Fatal(body)
+	}
+}

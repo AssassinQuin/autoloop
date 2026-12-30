@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,4 +172,31 @@ func TestCodexRevisionResume(t *testing.T) {
 	}
 	run(dev, false)
 	run(dev, false)
+}
+
+func TestCodexCumulativeUsage(t *testing.T) {
+	cfg, exe := fakeEnv(t, "", "0")
+	cfg.Agent = AgentCfg{Provider: "codex", Cmd: cfg.Agent.Cmd + " exec", Sandbox: "workspace-write", ResumeInputLimit: 300}
+	c := agentCell()
+	for i, tc := range []struct {
+		input, output, cache, wantInput, wantOutput, wantCache int64
+		resumed                                                bool
+	}{
+		{100, 10, 70, 100, 10, 70, false},
+		{0, 0, 0, 0, 0, 0, true},
+		{250, 30, 190, 150, 20, 120, true},
+		{300, 35, 220, 50, 5, 30, true},
+		{80, 7, 55, 80, 7, 55, false},
+		{40, 4, 20, 40, 4, 20, true},
+	} {
+		body := fmt.Sprintf(`{"type":"thread.started","thread_id":"019c7714-3b77-74d1-9866-e1f484aae2ab"}
+{"type":"turn.completed","usage":{"input_tokens":%d,"output_tokens":%d,"cached_input_tokens":%d}}`, tc.input, tc.output, tc.cache)
+		if err := os.WriteFile(cfg.Env["JSON_BODY"], []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ok, tail, _, _, u := RunAgentCell(context.Background(), cfg, c, i+1, "", exe, nil, "")
+		if !ok || u.Resumed != tc.resumed || u.InputTokens != tc.wantInput || u.OutputTokens != tc.wantOutput || u.CacheReadInputTokens != tc.wantCache {
+			t.Fatalf("step %d: %+v %s", i, u, tail)
+		}
+	}
 }

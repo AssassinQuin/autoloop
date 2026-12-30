@@ -202,7 +202,7 @@ echo '{"type":"result","result":"ok"}'
 
 // 非法路由｜错拼角色、缺省模型、命令片段及负预算｜加载配置时拦截。
 func TestInvalidSubagentModels(t *testing.T) {
-	for _, bad := range []string{`"subagent_models":{"lookpu":"small"}`, `"subagent_models":{"lookup":"inherit"}`, `"subagent_models":{"coder":""}`, `"retry_model":"big; exit"`, `"context_chars":-1`} {
+	for _, bad := range []string{`"subagent_models":{"lookpu":"small"}`, `"subagent_models":{"lookup":"inherit"}`, `"subagent_models":{"coder":""}`, `"retry_model":"big; exit"`, `"context_chars":-1`, `"resume_input_limit":-1`} {
 		if _, err := LoadConfig(roleTestCfg(t, t.TempDir(), `, "agents":{"worker":{`+bad+`}}`)); err == nil || !strings.Contains(err.Error(), "agents.worker") {
 			t.Fatal(bad, err)
 		}
@@ -224,6 +224,7 @@ func TestCapabilitiesAndUsage(t *testing.T) {
 	dir := t.TempDir()
 	for _, entry := range []JournalEntry{
 		{Kind: "pass", Note: "审阅退回，待修订，见 private/REVIEW.md | log"},
+		{Kind: "giveup", Attempt: 2, Revision: 1, InputTokens: 100, CacheReadInputTokens: 75, OutputTokens: 10},
 		{Kind: "revise", Resumed: true, ToolsUsed: []string{"mcp__docs__get", "mcp__repo__read", "collab_tool_call", "spawn_agent"}},
 	} {
 		entry.Role = "reviewer"
@@ -233,7 +234,7 @@ func TestCapabilitiesAndUsage(t *testing.T) {
 		}
 	}
 	var out strings.Builder
-	if err := reportModels(dir, &out); err != nil || !strings.Contains(out.String(), "退回 1  旧记录退回信号 1  续接 1  MCP 1  助手 1") {
+	if err := reportModels(dir, &out); err != nil || !strings.Contains(out.String(), "非缓存输入 25  放弃 1  重试或修订 1（输入 100 输出 10）") || !strings.Contains(out.String(), "退回 1  旧记录退回信号 1  续接 1  MCP 1  助手 1") {
 		t.Fatalf("%v %s", err, out.String())
 	}
 }

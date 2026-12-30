@@ -22,33 +22,41 @@ const logTimeLayout = "2006-01-02 15:04:05"
 // plan（拆解）——后三类是驱动器内置格，判级都在驱动器。
 // Status: pending/running/done/red/blocked/deferred/measuring/evaluated/superseded——只有驱动器写。
 type Cell struct {
-	session    *sessionRef
-	ResultSeq  int      `json:"result_seq,omitempty"`
-	LastResult string   `json:"last_result,omitempty"`
-	TaskType   string   `json:"task_type,omitempty"`
-	ReviewOf   string   `json:"review_of,omitempty"`
-	Revision   int      `json:"revision,omitempty"`
-	Snapshot   string   `json:"snapshot,omitempty"`
-	Feedback   string   `json:"feedback,omitempty"`
-	ID         string   `json:"id"`
-	Kind       string   `json:"kind"`
-	Title      string   `json:"title"`
-	Cmd        string   `json:"cmd"`                 // run 类：要执行的命令
-	Brief      string   `json:"brief"`               // agent/refill/plan 类：喂给短会话的任务说明
-	Verify     string   `json:"verify"`              // 验证命令；refill/retro/plan 留空（判级在驱动器）
-	TimeoutSec int      `json:"timeout_sec"`         // 0 取类缺省（run 3600 / agent 7200）
-	StopIf     string   `json:"stop_if"`             // 格子做完后跑；退出 0 整条循环停止
-	Model      string   `json:"model,omitempty"`     // 模型逐格覆盖；空=按角色分层回落（worker/planner）
-	Agent      string   `json:"agent,omitempty"`     // 角色名（agents 注册表或内置 worker/planner）；空=按 kind 缺省
-	Decompose  bool     `json:"decompose,omitempty"` // 大任务标记：轮到前先插 plan 格拆解；plan 结论后由驱动器清除
-	Handoff    string   `json:"handoff,omitempty"`   // 只允许引用排在本格之前的任务
-	Summary    string   `json:"summary,omitempty"`   // 已验收 agent 的交接摘要
-	PlanFor    string   `json:"plan_for,omitempty"`  // plan 格专用：被拆格的 id
-	Status     string   `json:"status"`
-	Retries    int      `json:"retries"`
-	Attempts   int      `json:"attempts,omitempty"` // 本格执行到的尝试数；queue add 重建格时归零重算
-	Note       string   `json:"note"`               // 最近一次验证输出的尾部
-	History    []string `json:"history"`
+	reviewContext   string
+	RetryCause      string `json:"retry_cause,omitempty"`
+	checklist       bool
+	hostOnly        bool
+	Category        string `json:"failure_category,omitempty"`
+	EvidenceRetries int    `json:"evidence_retries,omitempty"`
+	FailureKey      string `json:"failure_key,omitempty"`
+	FailureCount    int    `json:"failure_count,omitempty"`
+	session         *sessionRef
+	ResultSeq       int      `json:"result_seq,omitempty"`
+	LastResult      string   `json:"last_result,omitempty"`
+	TaskType        string   `json:"task_type,omitempty"`
+	ReviewOf        string   `json:"review_of,omitempty"`
+	Revision        int      `json:"revision,omitempty"`
+	Snapshot        string   `json:"snapshot,omitempty"`
+	Feedback        string   `json:"feedback,omitempty"`
+	ID              string   `json:"id"`
+	Kind            string   `json:"kind"`
+	Title           string   `json:"title"`
+	Cmd             string   `json:"cmd"`                 // run 类：要执行的命令
+	Brief           string   `json:"brief"`               // agent/refill/plan 类：喂给短会话的任务说明
+	Verify          string   `json:"verify"`              // 验证命令；refill/retro/plan 留空（判级在驱动器）
+	TimeoutSec      int      `json:"timeout_sec"`         // 0 取类缺省（run 3600 / agent 7200）
+	StopIf          string   `json:"stop_if"`             // 格子做完后跑；退出 0 整条循环停止
+	Model           string   `json:"model,omitempty"`     // 模型逐格覆盖；空=按角色分层回落（worker/planner）
+	Agent           string   `json:"agent,omitempty"`     // 角色名（agents 注册表或内置 worker/planner）；空=按 kind 缺省
+	Decompose       bool     `json:"decompose,omitempty"` // 大任务标记：轮到前先插 plan 格拆解；plan 结论后由驱动器清除
+	Handoff         string   `json:"handoff,omitempty"`   // 只允许引用排在本格之前的任务
+	Summary         string   `json:"summary,omitempty"`   // 已验收 agent 的交接摘要
+	PlanFor         string   `json:"plan_for,omitempty"`  // plan 格专用：被拆格的 id
+	Status          string   `json:"status"`
+	Retries         int      `json:"retries"`
+	Attempts        int      `json:"attempts,omitempty"` // 本格执行到的尝试数；queue add 重建格时归零重算
+	Note            string   `json:"note"`               // 最近一次验证输出的尾部
+	History         []string `json:"history"`
 }
 
 func (c *Cell) canHandOff() bool {
@@ -194,6 +202,9 @@ func AcquireLock(workdir string) (func(), error) {
 // JournalEntry 是 journal.jsonl 的一行。
 // Kind: pass / cell-red / infra / giveup / refill-miss。
 type JournalEntry struct {
+	RetryCause   string   `json:"retry_cause,omitempty"`
+	Category     string   `json:"failure_category,omitempty"`
+	Revision     int      `json:"revision,omitempty"`
 	Resumed      bool     `json:"resumed,omitempty"`
 	Role         string   `json:"role,omitempty"`
 	Provider     string   `json:"provider,omitempty"`

@@ -117,6 +117,14 @@ var errDecisionRequired = errors.New("main conversation decision required")
 
 func decisionQuestion(reason string) string {
 	switch reason {
+	case "repeat-failure":
+		return "连续三次出现相同失败，请核对根因和验收条件后再决定是否重试。"
+	case "host-blocked":
+		return "请检查宿主命令、权限及快照，处理阻塞后再续跑。"
+	case "evidence-missing":
+		return "请补齐指定快照的审阅证据，再安排独立复审。"
+	case "review-limit":
+		return "已达修订上限，请核对审阅意见，决定追加修订、调整范围或终止。"
 	case "stop-file", "stop_if", "queue-empty":
 		return ""
 	case "max_attempts", "goal-round-limit", "goal-stalled":

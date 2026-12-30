@@ -41,7 +41,7 @@ func (q *Queue) progress(opts ProgressConfig) taskProgress {
 		case "done", "blocked", "red", "evaluated", "deferred":
 			p.recent = append(p.recent, c)
 		case "pending":
-			if c.LastResult == "infra" {
+			if c.LastResult == "infra" || c.LastResult == "evidence-missing" {
 				p.recent = append(p.recent, c)
 			}
 		}
@@ -78,6 +78,8 @@ func progressText(text string, n int) string {
 
 func taskAction(c *Cell) string {
 	switch {
+	case c.ReviewOf != "" && c.EvidenceRetries > 0:
+		return "补核证据并独立复审"
 	case c.ReviewOf != "":
 		return "独立审阅并回归验证"
 	case c.Kind == "plan" && c.PlanFor != "":
@@ -109,6 +111,12 @@ func taskAction(c *Cell) string {
 func resultReason(c *Cell) string {
 	switch c.Status {
 	case "blocked":
+		if c.LastResult == "evidence-missing" {
+			return "审阅证据仍不足，待裁决"
+		}
+		if c.LastResult == "host-blocked" || c.Category == "infra" {
+			return "宿主检查受阻，待裁决"
+		}
 		if c.LastResult == "giveup" {
 			return "阻塞，执行角色放弃"
 		}
@@ -122,6 +130,9 @@ func resultReason(c *Cell) string {
 	case "red":
 		return "未通过，等待重试"
 	case "pending":
+		if c.LastResult == "evidence-missing" {
+			return "待补证据并复审"
+		}
 		return "执行环境异常，待重试"
 	case "deferred":
 		return "已暂缓，等待重新规划"
@@ -158,36 +169,41 @@ func resultReason(c *Cell) string {
 	}
 }
 
+func progressName(c *Cell, titles, mobile bool) string {
+	id := c.ID
+	if mobile && !pushName.MatchString(id) {
+		id = "未公开编号"
+	}
+	if !titles {
+		return id
+	}
+	title := progressText(c.Title, 36)
+	// 标题是唯一允许外发的自由文本，避免把误填为标题的整段命令或任务书发出去。
+	if mobile {
+		if c.Kind == "plan" && c.PlanFor != "" && !pushName.MatchString(c.PlanFor) {
+			title = "拆解任务"
+		}
+		for _, raw := range []string{c.Cmd, c.Verify, c.Brief, c.StopIf, c.Note, c.Summary} {
+			if raw != "" && (c.Title == raw || len(raw) >= 6 && strings.Contains(c.Title, raw)) {
+				title = ""
+				break
+			}
+		}
+	}
+	if title != "" && title != id {
+		if mobile && strings.HasPrefix(c.ID, "goal-") {
+			return title
+		}
+		return id + " " + title
+	}
+	return id
+}
+
 func (r *runner) progressPanel(mobile bool) string {
 	opts := r.cfg.progressOptions()
 	p := r.queue.progress(opts)
 	var b strings.Builder
-	name := func(c *Cell) string {
-		id := c.ID
-		if mobile && !pushName.MatchString(id) {
-			id = "未公开编号"
-		}
-		if !opts.Titles {
-			return id
-		}
-		title := progressText(c.Title, 36)
-		// 标题是唯一允许外发的自由文本，避免把误填为标题的整段命令或任务书发出去。
-		if mobile {
-			if c.Kind == "plan" && c.PlanFor != "" && !pushName.MatchString(c.PlanFor) {
-				title = "拆解任务"
-			}
-			for _, raw := range []string{c.Cmd, c.Verify, c.Brief, c.StopIf, c.Note, c.Summary} {
-				if raw != "" && (c.Title == raw || len(raw) >= 6 && strings.Contains(c.Title, raw)) {
-					title = ""
-					break
-				}
-			}
-		}
-		if title != "" && title != id {
-			return id + " " + title
-		}
-		return id
-	}
+	name := func(c *Cell) string { return progressName(c, opts.Titles, mobile) }
 	if opts.Current {
 		b.WriteString("当前任务")
 		if c := p.current; c != nil {
@@ -219,8 +235,12 @@ func (r *runner) progressPanel(mobile bool) string {
 			b.WriteString("：无正在执行的任务")
 		}
 	}
-	if opts.Recent > 0 {
-		fmt.Fprintf(&b, "\n最近 %d 条任务", opts.Recent)
+	if opts.Recent > 0 && (!mobile || len(p.recent) > 0) {
+		if mobile {
+			fmt.Fprintf(&b, "\n\n最近 %d 条任务", len(p.recent))
+		} else {
+			fmt.Fprintf(&b, "\n最近 %d 条任务", opts.Recent)
+		}
 		if len(p.recent) == 0 {
 			b.WriteString("：暂无")
 		}
@@ -236,8 +256,14 @@ func (r *runner) progressPanel(mobile bool) string {
 			}
 		}
 	}
-	if opts.Upcoming > 0 {
-		fmt.Fprintf(&b, "\n接下来 %d 条任务", opts.Upcoming)
+	if opts.Upcoming > 0 && (!mobile || len(p.next) > 0 || p.blocked != nil) {
+		if mobile && len(p.next) == 0 {
+			b.WriteString("\n\n后续任务")
+		} else if mobile {
+			fmt.Fprintf(&b, "\n\n接下来 %d 条任务", len(p.next))
+		} else {
+			fmt.Fprintf(&b, "\n接下来 %d 条任务", opts.Upcoming)
+		}
 		if len(p.next) > 0 && r.decisionRequired {
 			b.WriteString("（待裁决后方可执行）")
 		}

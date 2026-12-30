@@ -145,24 +145,21 @@ func qualityNames(cfg Config) []string {
 // 只有项目配置可指定可执行命令。每项结果独立记账，失败时阻止进入后续交付步骤。
 func runQuality(ctx context.Context, cfg Config, id string, attempt int) error {
 	for _, name := range qualityNames(cfg) {
-		if err := ctx.Err(); err != nil {
+		if err := runGate(ctx, cfg, id, attempt, "quality-check", "quality_checks."+name, cfg.QualityChecks[name]); err != nil {
 			return err
-		}
-		shell, err := ResolveShell(cfg.Shell)
-		if err != nil {
-			return err
-		}
-		out, code, timeout, err := RunViaShellCtx(ctx, shell, cfg.QualityChecks[name], cfg.Root, envSlice(cfg.Env), verifyTimeout(cfg))
-		note := fmt.Sprintf("quality_checks.%s exit=%d", name, code)
-		if timeout || err != nil || code != 0 {
-			note += fmt.Sprintf(" timeout=%t err=%v\n%s", timeout, err, clipEvidence(lastLines(string(out), 10)))
-		}
-		if writeErr := AppendJournal(cfg.Workdir, JournalEntry{Cell: id, Attempt: attempt, Kind: "quality-check", Exit: &code, Note: note}); writeErr != nil {
-			return fmt.Errorf("%s: journal: %w", note, writeErr)
-		}
-		if timeout || err != nil || code != 0 {
-			return fmt.Errorf("%s", note)
 		}
 	}
 	return nil
+}
+
+func runGate(ctx context.Context, cfg Config, id string, attempt int, kind, label, cmd string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v := hostCheck(ctx, cfg, id, attempt, kind, label, cmd, nil)
+	if v.category == "" {
+		return nil
+	}
+	v.text = fmt.Sprintf("%s exit=%d\n%s", label, v.code, clipEvidence(lastLines(v.text, 10)))
+	return v
 }

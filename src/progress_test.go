@@ -35,7 +35,7 @@ func TestProgressWindows(t *testing.T) {
 	r.queue.Cells[8].Status = "blocked"
 	r.queue.Cells[8].LastResult = "giveup"
 	text = r.progressPanel(true)
-	if !strings.Contains(text, "待解除阻塞") || strings.Contains(text, "n2") {
+	if !strings.Contains(text, "待解除阻塞") || strings.Contains(text, "接下来 5") || strings.Contains(text, "n2") {
 		t.Fatal(text)
 	}
 	r.cfg.Progress = &ProgressConfig{Recent: 1, Upcoming: 0}

@@ -12,7 +12,7 @@ autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动�
 
 **目标模式（§20）** 由 `init --goal ... --verify ...` 建独立队列。`src/goal.go` 管理基线、整批规划校验、复测、停滞和达标报告。保留原始目标和验收命令，只调整执行路线。回归用 `go test ./src -run 'Goal|RetroInterval'`。
 
-专项检查与审阅见 §20.1 和 `src/goal_review.go`。专项通过先审阅，退回直达修订，回归通过才复测总目标。Codex 同任务重试和退回修订可续接开发线程，审阅必须另开。业务验收清单、安全搁置和模型分离见 §20。旧 reviewer 阶段脚本返回退回标记时必须重排，不能记 done。用 `status --models` 对照配置和历史使用情况。回归用 `go test ./src -run 'GoalReview|CodexTransport'`。
+专项检查与审阅见 §20.1 和 `src/goal_review.go`。目标开发格按类型执行可选 task_preflight 和 task_prepare，分别在扣尝试预算前和质量检查前运行。专项通过先审阅，代码问题退回修订，缺证据只补派复审，回归通过才复测总目标。Codex 同任务重试和退回修订可续接开发线程，达到 resume_input_limit 后新开，续接用量按同线程增量入账，审阅必须另开。业务验收清单、安全搁置和模型分离见 §20。旧 reviewer 阶段脚本返回退回标记时必须重排，不能记 done。用 `status --json` 核对实际状态，`status --models` 区分失败会话和后续用量。验收失败分类见 `src/check.go`，快照与暂存分离。回归用 `go test ./src -run 'GoalReview|TaskPrepare|CodexTransport|CodexCumulativeUsage'`。
 
 ## 命令
 

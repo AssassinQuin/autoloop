@@ -50,6 +50,9 @@ func modelPolicy(a AgentCfg) string {
 	if a.RetryModel != "" {
 		fmt.Fprintf(&b, " retry_model=%s", a.RetryModel)
 	}
+	if a.ResumeInputLimit > 0 {
+		fmt.Fprintf(&b, " resume_input_limit=%d", a.ResumeInputLimit)
+	}
 	if a.ContextChars > 0 {
 		fmt.Fprintf(&b, " context_chars=%d", a.ContextChars)
 	}

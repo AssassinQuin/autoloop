@@ -27,10 +27,12 @@ type agentExecutor interface {
 // 仅在本次运行内传递，队列文件不能指定要恢复的本地会话。
 type sessionRef struct {
 	id, role, root string
+	total          SessionUsage
 	agent          AgentCfg
 }
 
 type executionRequest struct {
+	schema   schemaFields
 	resumeID string
 	cfg      Config
 	agent    AgentCfg
@@ -121,6 +123,13 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	giveupPath := filepath.Join(cfg.Workdir, "GIVEUP-"+cell.ID+".md")
 	// 踩坑本每次 spawn 现读——格子运行中改了坑本，下一个格子初始化就生效
 	runtimeNote += fmt.Sprintf("\n- 当前角色：%s（%s）", roleFor(cell), eff.Provider)
+	if eff.MCPAllow != nil {
+		if len(eff.MCPAllow) == 0 {
+			runtimeNote += "\n- 当前角色禁用 MCP。"
+		} else {
+			runtimeNote += "\n- MCP 白名单（可用性以实际工具为准）：" + strings.Join(eff.MCPAllow, "、") + "。按需检索相关片段，避免重复读取大文件。索引过期或未命中时直接读取目标文件相关行。"
+		}
+	}
 	if cfg.Goal != nil {
 		runtimeNote += "\n- 固定目标：" + cfg.Goal.Objective + "。禁止操作队列、配置和验收标准。"
 	} else if cell.Kind == "plan" || cell.Kind == "refill" || cell.Kind == "retro" {
@@ -186,7 +195,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		defer live.Close()
 		fmt.Fprintf(live, "=== attempt %d %s ===\n", attempt, time.Now().Format(logTimeLayout))
 	}
-	req := executionRequest{cfg: cfg, agent: eff, prompt: prompt, timeout: timeout}
+	req := executionRequest{schema: outputSchema(cfg, cell, eff), cfg: cfg, agent: eff, prompt: prompt, timeout: timeout}
 	req.onEvent = func(ln string, names []string) {
 		if len(names) > 0 {
 			tools = appendToolsDedup(tools, seenTools, names)
@@ -196,8 +205,14 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 			fmt.Fprintln(live, time.Now().Format(logTimeLayout)+" "+ln)
 		}
 	}
-	canResume := cell.Kind == "agent" && cell.ReviewOf == "" && roleFor(cell) != "planner"
-	if prev := cell.session; canResume && prev != nil && prev.role == roleFor(cell) && prev.root == cfg.Root && reflect.DeepEqual(prev.agent, eff) {
+	canResume := cell.Kind == "agent" && cell.ReviewOf == "" && roleFor(cell) != "planner" && cell.FailureCount < 2 && cell.Revision < 2
+	switch cell.RetryCause {
+	case "permission", "protocol", "infra", "artifact", "session", "snapshot":
+		canResume = false
+	}
+	prev := cell.session
+	if canResume && prev != nil && prev.role == roleFor(cell) && prev.root == cfg.Root &&
+		(eff.ResumeInputLimit == 0 || prev.total.InputTokens < eff.ResumeInputLimit) && reflect.DeepEqual(prev.agent, eff) {
 		req.resumeID = prev.id
 	}
 	cell.session = nil
@@ -207,10 +222,19 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 	}
 	out, code, timedOut := result.output, result.exit, result.timedOut
 	message, u, sessionErr := result.message, result.usage, result.err
+	// 同线程续接返回累计用量。保留原始读数供下轮使用，仅将增量交给流水。
+	total := u
+	if eff.Provider == "codex" && u.Resumed && prev != nil && result.sessionID == prev.id {
+		u = codexDelta(total, prev.total)
+		// 协议允许省略 usage。空读数不能抹去已记账的基线。
+		if total.InputTokens == 0 && total.OutputTokens == 0 && total.CacheReadInputTokens == 0 {
+			total = prev.total
+		}
+	}
 	u.Model = eff.Model
 	normalEnd = sessionErr == nil && !timedOut
 	if canResume && normalEnd && result.sessionID != "" {
-		cell.session = &sessionRef{id: result.sessionID, role: roleFor(cell), root: cfg.Root, agent: eff}
+		cell.session = &sessionRef{total: total, id: result.sessionID, role: roleFor(cell), root: cfg.Root, agent: eff}
 	}
 	switch {
 	case timedOut:
@@ -219,7 +243,7 @@ func RunAgentCell(ctx context.Context, cfg Config, cell *Cell, attempt int, last
 		tail = sessionErr.Error() + "\n" + lastLines(string(out), 20)
 	default:
 		tail = lastLines(message, 20)
-		if cfg.Goal != nil && (cell.Kind == "plan" || cell.ReviewOf != "") {
+		if req.schema != nil || cfg.Goal != nil && (cell.Kind == "plan" || cell.ReviewOf != "") {
 			tail = message
 		}
 	}
@@ -417,6 +441,9 @@ func applyOverrides(base AgentCfg, ov *rawAgent) AgentCfg {
 	}
 	if ov.RetryModel != nil {
 		base.RetryModel = *ov.RetryModel
+	}
+	if ov.ResumeInputLimit != nil {
+		base.ResumeInputLimit = *ov.ResumeInputLimit
 	}
 	if ov.ContextChars != nil {
 		base.ContextChars = *ov.ContextChars

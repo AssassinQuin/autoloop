@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -54,6 +55,22 @@ func (c *codexStream) execute(ctx context.Context, r executionRequest) (executio
 	args, err := c.arguments(r.agent, r.cfg.Workdir)
 	if err != nil {
 		return executionResult{}, err
+	}
+	if r.schema != nil {
+		data, err := json.Marshal(r.schema)
+		if err != nil {
+			return executionResult{}, err
+		}
+		dir, err := filepath.Abs(r.cfg.Workdir)
+		if err != nil {
+			return executionResult{}, err
+		}
+		path, err := writeTempData(dir, "codex-output-*.json", data)
+		if err != nil {
+			return executionResult{}, err
+		}
+		c.temp = append(c.temp, path)
+		args = append([]string{"--output-schema", path}, args...)
 	}
 	result := r.runCLI(ctx, r.agent.Cmd, append(policy, args...), []byte(r.prompt), c.observe)
 	if result.err == nil {
@@ -160,4 +177,19 @@ func (c *codexStream) observe(line string) ([]string, bool) {
 		}
 	}
 	return nil, true
+}
+
+// 某个计数器重置时单独使用本轮读数，避免负数或抵扣其他计数器。
+func codexDelta(now, prev SessionUsage) SessionUsage {
+	delta := func(n, p int64) int64 {
+		if n >= p {
+			return n - p
+		}
+		return n
+	}
+	now.InputTokens = delta(now.InputTokens, prev.InputTokens)
+	now.OutputTokens = delta(now.OutputTokens, prev.OutputTokens)
+	now.CacheReadInputTokens = delta(now.CacheReadInputTokens, prev.CacheReadInputTokens)
+	now.CacheCreationInputTokens = delta(now.CacheCreationInputTokens, prev.CacheCreationInputTokens)
+	return now
 }

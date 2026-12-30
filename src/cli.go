@@ -389,19 +389,23 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 
 func cmdStatus(args []string) error {
 	fs := newFlagSet("status")
+	machine := fs.Bool("json", false, "输出精简状态和裁决信息")
 	ticket := fs.String("ticket", "", "核对后台任务退出与裁决")
 	models := fs.Bool("models", false, "按后端、角色和请求模型统计 Token 与验收失败次数")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || *models && *ticket != "" {
-		return fmt.Errorf("usage: status [--models | --ticket run-ID]")
+	if fs.NArg() != 0 || *models && *ticket != "" || *machine && (*models || *ticket != "") {
+		return fmt.Errorf("usage: status [--json | --models | --ticket run-ID]")
 	}
 	if *ticket != "" {
 		return ticketStatus(*ticket)
 	}
 	cfg, err := loadConfig(cfgPath, true)
 	if err != nil {
+		if *machine {
+			return err
+		}
 		if root, e := configRoot(cfgPath); e == nil {
 			if active, _ := activeInstance(root); active != nil {
 				fmt.Printf("项目当前实例：%s\n", active)
@@ -418,7 +422,14 @@ func cmdStatus(args []string) error {
 	} else {
 		q = &Queue{}
 	}
-	r := &runner{cfg: cfg, queue: q, workdir: cfg.Workdir}
+	r := &runner{cfg: cfg, queue: q, workdir: cfg.Workdir, cfgAbsPath: cfgPath}
+	if *machine {
+		active, err := activeInstance(cfg.Root)
+		if err != nil {
+			return err
+		}
+		return r.writeStatusJSON(os.Stdout, active)
+	}
 	fmt.Printf("AutoLoop %s · %s\n", driverVersion, driverHash)
 	if err := singleProvider(cfg); err != nil {
 		fmt.Println("禁止启动：", err)
