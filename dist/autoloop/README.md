@@ -17,6 +17,16 @@ autoloop status
 
 需要手工排队时只运行 `autoloop init`，然后使用 `queue add` 和 `run`。默认排空即停，显式设置 `min_window` 为 2 以上才自动补格。旧配置保留已写入的窗口值，设为 0 可关闭。
 
+## 将未解决的问题交回主对话
+
+由 Claude Code 或 Codex 主对话启动时，使用 `autoloop run --supervised`。首次提交一句话目标时用 `autoloop run --supervised "目标描述"`。发起方保留进程句柄并等待退出，或使用能把退出码和 stderr 返回给同一对话的后台任务。单独运行 CLI 无法唤醒已结束的聊天。
+
+能重试或修订的错误先在循环内处理。重试耗尽、连续两次基础设施故障、GIVEUP、审阅修订超限、预算耗尽、目标停滞等情况需要主对话裁决。驱动器保留现场，在 stderr 输出一行 `AUTOLOOP_DECISION_REQUIRED` 加 JSON。监督模式退出码为 3，普通运行保留已有退出码。正常完成、用户 STOP 和 stop_if 命中不请求裁决。监督模式中 stop_if 退出 1 表示继续，其他非零或超时视为异常。
+
+请求包含原因、问题和可用的任务编号、尝试次数、证据、日志及现场路径。已有 notify 仍接收 stopped 事件，裁决请求带 `decision_required: true`。返回给主对话的 notify_status 区分未配置、未尝试、失败和命令成功。命令成功只表示本地命令退出 0。启动失败可能没有可写现场，此时直接检查返回信息。
+
+主对话核实证据后在授权内裁决。超出授权时问用户，不得自动重启、重置预算或跳过验收。
+
 ## 从一个可验证的目标开始
 
 例如，项目已有脚本 `scripts/check-p95.sh`，能测延迟并跑回归测试。在项目根目录运行以下命令，首次运行前核对生成的项目绑定和验收脚本。
@@ -91,7 +101,7 @@ autoloop -c .autoloop/config/perf.json status --models
 - 启用 `review` 后，专项测试通过才派独立审阅。退回意见直接交给原开发角色，修订后重测、复审。审阅通过才跑回归，随后检查总目标。中间阶段不消耗总目标停滞次数。未配置业务清单时，同一快照首次通过审阅和回归才记额外进展。
 - 快照命令必须输出单个稳定标识。`git write-tree` 只覆盖暂存区，适用于开发角色已暂存改动且检查和审阅针对该版本的项目。未暂存改动、未跟踪文件和外部证据需要项目另行纳入快照。审阅角色请配置只读权限。
 - 专项与回归命令退出 0 表示通过，1 表示需修复，其他退出码和超时按基础设施故障处理。默认最多修订 3 次，耗尽时停在当前任务。驱动不会自动合并或推送。
-- 默认遇到 GIVEUP 停机。配置独立审阅后，可在 `goal` 中设置 `"defer_if_clean": "bash scripts/safe-to-defer.sh"`。项目脚本应检查暂存区、未暂存、未跟踪文件和外部副作用，仅在可以安全切换时返回 0。初次开发阶段正常退出并提交 GIVEUP 后，检查通过才记为 `deferred`，计一次停滞，撤下本批余项再规划。修订或审阅中放弃、检查失败或超时仍停机，不自动回滚。
+- 监督模式下 GIVEUP 必须交回主对话。普通运行默认也会停机，配置独立审阅后，可在 `goal` 中设置 `"defer_if_clean": "bash scripts/safe-to-defer.sh"`。项目脚本应检查暂存区、未暂存、未跟踪文件和外部副作用，仅在可以安全切换时返回 0。初次开发阶段正常退出并提交 GIVEUP 后，检查通过才记为 `deferred`，计一次停滞，撤下本批余项再规划。修订或审阅中放弃、检查失败或超时仍停机，不自动回滚。
 
 ## 任务队列模式
 
@@ -321,7 +331,7 @@ autoloop status
 可选能力（都不配即关）：
 
 - **复盘格**（`retro_every` / `max_retros`）：每完成 N 格自动插一格复盘会话，只获准三件事——改写绑定（路线）文件、`queue add` 加 pending 格、`queue rm` 删 pending 格。复盘永远不能把任何格标成 done，改不了任何已写入格的验证命令。
-- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report / binary-swapped 事件点把一行 JSON（事件、格号、Token 用量、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败不停循环，只记 journal。
+- **通知与定期报告**（`notify` / `report_minutes`）：驱动器在 cell-done / cell-red / stopped / retro / report / binary-swapped 事件点把一行 JSON（事件、格号、Token 用量、改动摘要、面板）从 stdin 交给配置的命令——渠道（osascript、toast、webhook）是项目自己的事。通知失败写入流水和驱动日志，裁决请求另经 stderr 返回。
 - **verify 闸门墙钟**（`verify_timeout_sec`）：验证命令的硬上限（秒，缺省 300）；超时是格子红，红因记 `verify timeout (limit X)` 与退出码红区分。
 - **agent 角色注册表与模型分层**（`agents`）：内置角色 `worker`（执行缺省）/ `planner`（补格/拆解/复盘缺省）各配一个 `model` 即完成分层——同一后端内，格子 `model` > 验收重试 `retry_model` > 角色 `model` > `agent.model`。让贵的模型动任务结构，便宜的模型干执行。另可按项目自定义任意角色，每个角色是 `agent` 段的稀疏覆盖（模型、轮数、工具、墙钟预算……）外加 `rules_file` 专用纪律册；格子用 `queue add --agent <角色>` 指定。例：`coder` 配强模型全工具、`docs` 配中档模型+文风纪律册、`infra` 配低轮数。未知角色发车前当场拒。
 - **拆解格**：`queue add --decompose` 给大任务打标记——轮到执行前驱动器先派拆解会话，把大格拆成带各自验证命令的子格（`<原id>-pN`），「不值得拆」也是合法结论。每格至多拆一次。
