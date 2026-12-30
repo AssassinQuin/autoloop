@@ -1,11 +1,11 @@
 {
-  "version": "0.10.0",
-  "source": "d6a9bf35effb9675379b5098736d6b0794cf7e138a822c7db51aac15857f1d2a",
+  "version": "1.0.0",
+  "source": "c20ff8e68b9e8c21c040c73688e1862419de00ee2568267c42026117ab367478",
   "binaries": {
-    "autoloop": "68f5b14948cb487da728d5fa023d43962e87963637bf73c1271f5b089dcf4053",
-    "autoloop-darwin-amd64": "c2f0654bfcdae45ad2db56a24d1871e825d35e1c0e4c668ef32e9822cfe877da",
-    "autoloop-linux-amd64": "80c9a06625da0911482719dd7cfbea17870557907c663f001515145e7d4eec67",
-    "autoloop-linux-arm64": "190e6ed1a9172b8f8792035e4cef9fba86b7431cf4dd0a41828fb3ab2a7e5f11",
-    "autoloop.exe": "c5a92a74c4cab1b7b1baceebdb2e72a5b0cbff2034db8331aed52dddf111bcf6"
+    "autoloop": "bad8f5f62b539d7ce70741895643952e80ccfd0534d06a74310d34def1db1de9",
+    "autoloop-darwin-amd64": "079e8b1423396d3a3ef7bc0bed6f81619a642316e5cd41d918df153423cad9b6",
+    "autoloop-linux-amd64": "3386a58648613a5fd55bd5ad8d277904102b64ccb9b5083eeed79f1c7b589924",
+    "autoloop-linux-arm64": "8b5156c8e085cf964c1a61c5908960fe712238e28315d27804fa0d80829b5314",
+    "autoloop.exe": "b615531d0d2d3770dd4525c9d7a4293fb921eba7e79b658ec786275d8d9e875f"
   }
 }

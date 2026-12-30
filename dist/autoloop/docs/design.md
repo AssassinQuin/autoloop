@@ -285,7 +285,7 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 
 ## 17. 版本、分发与更新
 
-版本来自 `.claude-plugin/plugin.json`。发布流程为更新版本、运行 `go run ./scripts/build`、运行 `go run ./scripts/build -check`、提交发行物、打标签并推送。构建工具用 Go 和 Git，先编译五个平台到忽略目录 dist-bin，再通过同目录临时文件替换插件文件。运行中的进程不会自更新。未提交的构建输入会在 commit 后标记 dirty。
+版本来自 `.claude-plugin/plugin.json`。正式发布执行一次 `go run ./scripts/version -bump`。从 1.0.0 起，次版本和补丁位各取 0 至 5，主版本为十进制递增整数。递增前核对 dist/autoloop/release.json 中的版本，防止构建失败后重复进位。普通读取、编译和校验均不写版本。发布流程为递增版本、提交源码和清单、运行 `go run ./scripts/build`、运行 `go run ./scripts/build -check`、提交发行物、打标签并推送。构建工具用 Go 和 Git，先编译五个平台到忽略目录 dist-bin，再通过同目录临时文件替换插件文件。运行中的进程不会自更新。未提交的构建输入会在 commit 后标记 dirty。
 
 marketplace 指向 `dist/autoloop`。bin 下的 autoloop 保持 Apple Silicon 路径，autoloop.exe 对应 Windows x64，其余文件按系统和架构命名。每个程序内嵌项目绑定模板、项目角色模板与默认规则。发布清单 release.json 保存源文件摘要、版本和各平台二进制摘要，-check 同时逐项比对发布资源。历史规划和验收记录仅保存在源码仓库。version 输出当前程序平台、路径和版本，当相邻 AutoLoop 插件清单版本不一致时返回错误。
 

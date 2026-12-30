@@ -185,6 +185,12 @@ stateDiagram-v2
 | Linux x64 | `dist/autoloop/bin/autoloop-linux-amd64` |
 | Linux ARM64 | `dist/autoloop/bin/autoloop-linux-arm64` |
 
+### 构建与发布
+
+正式发布前，在仓库根目录运行一次 `go run ./scripts/version -bump`，然后提交源码和清单。版本从 `0.10.0` 迁移到 `1.0.0`。次版本和补丁位取 0 到 5，逢六进一，例如 `1.0.5 → 1.1.0`、`1.5.5 → 2.0.0`。主版本继续按十进制增长，例如 `5.5.5 → 6.0.0`。不带参数的 `go run ./scripts/version` 只读取版本。
+
+普通构建、测试和校验都保持版本不变。若清单与上次发行包版本不一致，工具会拒绝再次递增。构建失败时修复问题并直接重跑构建。校验通过后提交发行包，在该提交上打 `v<版本号>` 标签并推送。
+
 开发者在仓库根目录运行 `go run ./scripts/build` 生成发行包，再用 `go run ./scripts/build -check` 核对版本、源码、资源和五个平台的二进制。发布工具使用 Go 和 Git。更新后已运行的进程继续使用旧版，下次启动才切换。
 
 ## Codex CLI 与多角色队列
