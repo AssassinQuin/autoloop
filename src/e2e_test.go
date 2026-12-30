@@ -40,7 +40,7 @@ func buildDriver(t *testing.T) string {
 func e2eEnv(t *testing.T, extraCfg string) (cfgPath, workdir, selfDir string) {
 	t.Helper()
 	dir := t.TempDir()
-	workdir = filepath.Join(dir, "workdir")
+	workdir = filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func e2eEnv(t *testing.T, extraCfg string) (cfgPath, workdir, selfDir string) {
   "workdir": %q, "binding": %q, "shell": "/bin/sh",
   "agent": {"cmd": %q, "permission_mode": "auto", "max_turns": 3}%s
 }`, workdir, binding, fake, extraCfg)
-	cfgPath = filepath.Join(dir, "autoloop.json")
+	cfgPath = testConfigPath(t, dir)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestE2ESaveFailureStops(t *testing.T) {
 func TestE2EReloadFailStops(t *testing.T) {
 	// P0（评审）：会话把 queue.json 写坏后，重读失败不能拿内存态覆盖盘上证据——停机
 	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
+	workdir := filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestE2EReloadFailStops(t *testing.T) {
 	}
 	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`,
 		workdir, binding, fake)
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestE2ETokenLedger(t *testing.T) {
 	// Token 用量端到端：result 事件的用量（含缓存读写 token）进 queue.json 与 journal，status 面板露出。
 	// 缺省不补格，Token 只累计实际请求。
 	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
+	workdir := filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ exit 0
 	}
 	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`,
 		workdir, binding, fake)
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestE2EBRedStops(t *testing.T) {
 
 func TestE2ECInfraTwiceStops(t *testing.T) {
 	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
+	workdir := filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestE2ECInfraTwiceStops(t *testing.T) {
 	}
 	cfg := fmt.Sprintf(`{"workdir":%q,"binding":%q,"shell":"/bin/sh","agent":{"cmd":%q,"permission_mode":"auto","max_turns":3}}`,
 		workdir, binding, broken)
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -361,11 +361,11 @@ func TestE2ERefillSessionAddsCells(t *testing.T) {
 	// 补格会话经 queue add 写盘的格子，驱动器重读合并后必须保留
 	bin := buildDriver(t)
 	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
+	workdir := filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	fake := filepath.Join(dir, "fake-claude")
 	// 补格会话：往队列里加一格真格子，然后正常结束
 	body := "#!/bin/sh\n" +
@@ -462,11 +462,11 @@ func TestE2EAgentSessionCwdIsProjectRoot(t *testing.T) {
 	// 短会话的工作目录是配置文件所在目录（项目根），不是 workdir
 	bin := buildDriver(t)
 	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
+	workdir := filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	pwdOut := filepath.Join(dir, "pwd.txt")
 	fake := filepath.Join(dir, "fake-claude")
 	body := "#!/bin/sh\npwd > \"$PWD_OUT\"\necho '{\"type\":\"result\",\"result\":\"ok\"}'\nexit 0\n"

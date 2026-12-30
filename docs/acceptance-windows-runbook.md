@@ -39,18 +39,18 @@ cp "$USERPROFILE/.claude/plugins/cache/"*"/autoloop/"*"/bin/autoloop.exe" ./auto
 
 ### 前置
 
-第 0 节全部过线；下面第 2 项的最小配置包已建好（本项复用同一份 `autoloop.json` / `binding-smoke.md` / `rules.md`）。
+第 0 节全部过线；下面第 2 项的最小配置包已建好（本项复用同一份 `.autoloop/config/autoloop.json` / `binding-smoke.md` / `rules.md`）。
 
 ### 逐步命令
 
 先建最小配置包（第 2 项继续用）：
 
 ```bash
-cd ~/autoloop-smoke && mkdir -p workdir
+cd ~/autoloop-smoke && mkdir -p .autoloop/config .autoloop/state
 
-cat > autoloop.json <<'EOF'
+cat > .autoloop/config/autoloop.json <<'EOF'
 {
-  "workdir": "workdir",
+  "workdir": ".autoloop/state",
   "binding": "binding-smoke.md",
   "rules_file": "rules.md",
   "shell": "C:\\Program Files\\Git\\bin\\bash.exe",
@@ -75,17 +75,17 @@ cat > binding-smoke.md <<'EOF'
 ## 2. 管线命令
 | 格 id | 干什么 | 闸门核什么 |
 |---|---|---|
-| smoke-1 | 写 workdir/smoke-1.txt | 文件含 smoke-1-done |
-| smoke-2 | 写 workdir/smoke-2.txt | 文件含 smoke-2-done |
+| smoke-1 | 写 .autoloop/state/smoke-1.txt | 文件含 smoke-1-done |
+| smoke-2 | 写 .autoloop/state/smoke-2.txt | 文件含 smoke-2-done |
 ## 3. 排产路线
 冒烟轮只跑队列里既有的两格，没有补格路线。
 EOF
 ```
 
-再跑 validate（PowerShell 写法：`.\autoloop.exe -c autoloop.json validate`）：
+再跑 validate（PowerShell 写法：`.\autoloop.exe -c .autoloop/config/autoloop.json validate`）：
 
 ```bash
-cd ~/autoloop-smoke && ./autoloop.exe -c autoloop.json validate 2>&1 | tee evidence/01-validate.txt
+cd ~/autoloop-smoke && ./autoloop.exe -c .autoloop/config/autoloop.json validate 2>&1 | tee evidence/01-validate.txt
 ```
 
 ### 期望结果（看到这些才算过）
@@ -133,37 +133,37 @@ validate: all checks passed
 ```bash
 cd ~/autoloop-smoke
 
-./autoloop.exe -c autoloop.json queue add -kind run \
-  -cmd 'echo smoke-1-done > workdir/smoke-1.txt' \
-  -verify 'grep -q smoke-1-done workdir/smoke-1.txt' \
+./autoloop.exe -c .autoloop/config/autoloop.json queue add -kind run \
+  -cmd 'echo smoke-1-done > .autoloop/state/smoke-1.txt' \
+  -verify 'grep -q smoke-1-done .autoloop/state/smoke-1.txt' \
   -title '冒烟格 1：写文件' smoke-1
 
-./autoloop.exe -c autoloop.json queue add -kind run \
-  -cmd 'echo smoke-2-done > workdir/smoke-2.txt' \
-  -verify 'grep -q smoke-2-done workdir/smoke-2.txt' \
+./autoloop.exe -c .autoloop/config/autoloop.json queue add -kind run \
+  -cmd 'echo smoke-2-done > .autoloop/state/smoke-2.txt' \
+  -verify 'grep -q smoke-2-done .autoloop/state/smoke-2.txt' \
   -title '冒烟格 2：写文件' smoke-2
 
-./autoloop.exe -c autoloop.json queue list | tee evidence/02-queue-list-before.txt
-./autoloop.exe -c autoloop.json run 2>&1 | tee evidence/02-run.txt
-./autoloop.exe -c autoloop.json queue list | tee evidence/02-queue-list-after.txt
-cat workdir/smoke-1.txt workdir/smoke-2.txt | tee evidence/02-cell-files.txt
-grep -c pass workdir/journal.jsonl | tee evidence/02-journal-pass-count.txt
+./autoloop.exe -c .autoloop/config/autoloop.json queue list | tee evidence/02-queue-list-before.txt
+./autoloop.exe -c .autoloop/config/autoloop.json run 2>&1 | tee evidence/02-run.txt
+./autoloop.exe -c .autoloop/config/autoloop.json queue list | tee evidence/02-queue-list-after.txt
+cat .autoloop/state/smoke-1.txt .autoloop/state/smoke-2.txt | tee evidence/02-cell-files.txt
+grep -c pass .autoloop/state/journal.jsonl | tee evidence/02-journal-pass-count.txt
 ```
 
 ### 期望结果（看到这些才算过）
 
 1. 两条 `queue add` 各打印 `added smoke-1 [run] 冒烟格 1：写文件`、`added smoke-2 [run] …`；
 2. `run` 依次打印 `cell smoke-1 attempt 1: …`、`cell smoke-2 attempt 1: …`，命令最终退出码 0；
-3. 收摊信号：`workdir/NEEDS-ATTENTION.md` 出现且含 `原因：queue-empty` 与「队列排空」——这是设计内停机（队列跑空等人），不是故障；
+3. 收摊信号：`.autoloop/state/NEEDS-ATTENTION.md` 出现且含 `原因：queue-empty` 与「队列排空」——这是设计内停机（队列跑空等人），不是故障；
 4. `02-queue-list-after.txt` 里 smoke-1、smoke-2 状态均为 `done`（状态只由驱动器写）；
 5. `02-cell-files.txt` 内容为两行 `smoke-1-done`、`smoke-2-done`；`02-journal-pass-count.txt` 为 `2`（journal 只有两格的 pass 行，无 cell-red / infra）；
 6. 全程没有任何 `claude` 进程被拉起（run 类格子不起模型会话）：任务管理器里搜 `claude` 应无本驱动器启动的进程。
 
 ### 不符时怎么记录
 
-- 格子红（`cell-red`）：`02-run.txt` 全文存档，附 `workdir/logs/` 里对应格日志尾部 10 行。
-- 驱动器起不来或报 config 错：记录报错原文与 `autoloop.json` 实际内容。
-- 卡住不动超过 2 分钟：任务管理器看 `autoloop.exe` 是否活着、`workdir/logs/` 最新日志尾部，原样记录后按「机器先于任务」排查（磁盘/内存/杀软拦截）。
+- 格子红（`cell-red`）：`02-run.txt` 全文存档，附 `.autoloop/state/logs/` 里对应格日志尾部 10 行。
+- 驱动器起不来或报 config 错：记录报错原文与 `.autoloop/config/autoloop.json` 实际内容。
+- 卡住不动超过 2 分钟：任务管理器看 `autoloop.exe` 是否活着、`.autoloop/state/logs/` 最新日志尾部，原样记录后按「机器先于任务」排查（磁盘/内存/杀软拦截）。
 
 ---
 
@@ -178,29 +178,29 @@ grep -c pass workdir/journal.jsonl | tee evidence/02-journal-pass-count.txt
 准备长跑包（第 4 项复用，等待期 ≥2 小时，给本项足够的核对窗口）。admit 机器守护的含义：驱动器每轮发车前跑一次 `admit.cmd`，退出 0 才放行；不过则按 `interval_sec` 重试、`max_wait_sec` 内打等待行——本包用它实现「零模型调用的真实等待」。
 
 ```bash
-cd ~/autoloop-smoke && mkdir -p workdir
+cd ~/autoloop-smoke && mkdir -p .autoloop/config .autoloop/state
 
-# 在 autoloop.json 顶层加 admit 块（与 workdir/binding/rules_file/shell/agent 平级）：
+# 在 .autoloop/config/autoloop.json 顶层加 admit 块（与 .autoloop/state/binding/rules_file/shell/agent 平级）：
 #   "admit": {
-#     "cmd": "[ ! -f workdir/wait-start ] && exit 0; [ $(( $(date +%s) - $(stat -c %Y workdir/wait-start) )) -ge 7200 ]",
+#     "cmd": "[ ! -f .autoloop/state/wait-start ] && exit 0; [ $(( $(date +%s) - $(stat -c %Y .autoloop/state/wait-start) )) -ge 7200 ]",
 #     "interval_sec": 300,
 #     "max_wait_sec": 9000
 #   }
 # 含义：wait-start 标记不存在 → 放行；存在后须满 7200 秒（2 小时）才放行下一格。
-# 完整文件见附录 A；建议直接抄附录 A 覆盖 autoloop.json。
+# 完整文件见附录 A；建议直接抄附录 A 覆盖 .autoloop/config/autoloop.json。
 
-./autoloop.exe -c autoloop.json queue add -kind run \
-  -cmd 'date +%s > workdir/wait-start' \
-  -verify 'test -s workdir/wait-start' \
+./autoloop.exe -c .autoloop/config/autoloop.json queue add -kind run \
+  -cmd 'date +%s > .autoloop/state/wait-start' \
+  -verify 'test -s .autoloop/state/wait-start' \
   -title '写入等待起点时间戳' wait-start
 
-./autoloop.exe -c autoloop.json queue add -kind run \
-  -cmd 'date +%s > workdir/after-wait' \
-  -verify '[ $(( $(cat workdir/after-wait) - $(cat workdir/wait-start) )) -ge 7200 ]' \
+./autoloop.exe -c .autoloop/config/autoloop.json queue add -kind run \
+  -cmd 'date +%s > .autoloop/state/after-wait' \
+  -verify '[ $(( $(cat .autoloop/state/after-wait) - $(cat .autoloop/state/wait-start) )) -ge 7200 ]' \
   -title '等待 ≥2 小时后收尾并核时延' after-wait
 
 # 后台发车（Git Bash）
-nohup ./autoloop.exe -c autoloop.json run >> workdir/driver.log 2>&1 &
+nohup ./autoloop.exe -c .autoloop/config/autoloop.json run >> .autoloop/state/driver.log 2>&1 &
 ```
 
 **发车自证**（三条齐才算发出去）：
@@ -208,21 +208,21 @@ nohup ./autoloop.exe -c autoloop.json run >> workdir/driver.log 2>&1 &
 ```bash
 sleep 5
 ps -W | grep -i autoloop | tee evidence/03-process-right-after.txt   # 进程存在
-tail -3 workdir/driver.log | tee evidence/03-driverlog-right-after.txt
-ls workdir/RUN.lock 2>&1 | tee evidence/03-runlock.txt               # RUN.lock 存在
+tail -3 .autoloop/state/driver.log | tee evidence/03-driverlog-right-after.txt
+ls .autoloop/state/RUN.lock 2>&1 | tee evidence/03-runlock.txt               # RUN.lock 存在
 ```
 
 ### 逐步命令（本项核心：关掉启动它的会话）
 
-1. 等 1 分钟，确认 `workdir/wait-start` 已生成、`driver.log` 里 wait-start 格已 pass：
-   `grep -c pass workdir/journal.jsonl` 应为 `1`。
+1. 等 1 分钟，确认 `.autoloop/state/wait-start` 已生成、`driver.log` 里 wait-start 格已 pass：
+   `grep -c pass .autoloop/state/journal.jsonl` 应为 `1`。
 2. **把启动驱动器的那个 Git Bash 窗口整个关掉**（不是只结束命令）。
 3. 等 1 分钟，开一个**新的** Git Bash 窗口：
 
 ```bash
 cd ~/autoloop-smoke
 ps -W | grep -i autoloop | tee evidence/03-process-after-close.txt
-tail -5 workdir/driver.log | tee evidence/03-driverlog-after-close.txt
+tail -5 .autoloop/state/driver.log | tee evidence/03-driverlog-after-close.txt
 ```
 
 （PowerShell 核对等价写法：`Get-Process autoloop* | Select-Object Id,Path,StartTime`；CMD：`tasklist /FI "IMAGENAME eq autoloop.exe"`。Git Bash 的 `ps` 只看得到 msys 族进程时，用 `ps -W` 或 PowerShell。）
@@ -231,12 +231,12 @@ tail -5 workdir/driver.log | tee evidence/03-driverlog-after-close.txt
 
 1. 关窗后的新窗口里，`ps -W`（或 `Get-Process`）仍能看到 `autoloop.exe`，且 Path 指向本包的 exe；
 2. `driver.log` 在关窗后继续增长（对比前后两份 tail 文件，新增 `admit waiting (n/9000s)` 行——驱动器此刻正在 2 小时等待窗口里，正是活着的证据）；
-3. `workdir/RUN.lock` 仍存在。
+3. `.autoloop/state/RUN.lock` 仍存在。
 
 ### 不符时怎么记录
 
 - 进程随窗口消失 = 本项 FAIL。记录：`03-process-after-close.txt` 为空、关窗方式（Git Bash 窗口/Windows Terminal 标签）、然后**改用独立会话方式重测一次**并把结果一并记录：
-  - PowerShell：`Start-Process -FilePath "$HOME\autoloop-smoke\autoloop.exe" -ArgumentList '-c','autoloop.json','run' -WorkingDirectory "$HOME\autoloop-smoke" -WindowStyle Hidden`
+  - PowerShell：`Start-Process -FilePath "$HOME\autoloop-smoke\autoloop.exe" -ArgumentList '-c','.autoloop/config/autoloop.json','run' -WorkingDirectory "$HOME\autoloop-smoke" -WindowStyle Hidden`
   - 或 Windows 任务计划程序建「注销后仍运行」的基本任务。
   - 哪种方式存活，回填表就记哪种——这本身是设计要拿走的结论（§12 限制 2）。
 - 杀软拦截（exe 被隔离/报毒）：记录杀软名与提示原文；给 `autoloop.exe` 加白后重测。
@@ -258,8 +258,8 @@ tail -5 workdir/driver.log | tee evidence/03-driverlog-after-close.txt
 ```bash
 cd ~/autoloop-smoke
 echo "== $(date) ==" | tee -a evidence/04-poll.txt
-grep -c pass workdir/journal.jsonl | tee -a evidence/04-poll.txt      # 应恒为 1
-grep -c "admit waiting" workdir/driver.log | tee -a evidence/04-poll.txt  # 应持续增长
+grep -c pass .autoloop/state/journal.jsonl | tee -a evidence/04-poll.txt      # 应恒为 1
+grep -c "admit waiting" .autoloop/state/driver.log | tee -a evidence/04-poll.txt  # 应持续增长
 ps -W | grep -ic "claude" | tee -a evidence/04-poll.txt               # 模型调用数应为 0
 ```
 
@@ -267,11 +267,11 @@ ps -W | grep -ic "claude" | tee -a evidence/04-poll.txt               # 模型�
 
 ```bash
 cd ~/autoloop-smoke
-tail -20 workdir/driver.log | tee evidence/04-driverlog-final.txt
-./autoloop.exe -c autoloop.json queue list | tee evidence/04-queue-final.txt
-grep -c pass workdir/journal.jsonl | tee evidence/04-pass-final.txt
-cat workdir/after-wait | tee evidence/04-after-wait-epoch.txt
-cat workdir/wait-start | tee evidence/04-wait-start-epoch.txt
+tail -20 .autoloop/state/driver.log | tee evidence/04-driverlog-final.txt
+./autoloop.exe -c .autoloop/config/autoloop.json queue list | tee evidence/04-queue-final.txt
+grep -c pass .autoloop/state/journal.jsonl | tee evidence/04-pass-final.txt
+cat .autoloop/state/after-wait | tee evidence/04-after-wait-epoch.txt
+cat .autoloop/state/wait-start | tee evidence/04-wait-start-epoch.txt
 ```
 
 ### 期望结果（看到这些才算过）
@@ -281,7 +281,7 @@ cat workdir/wait-start | tee evidence/04-wait-start-epoch.txt
 3. 窗口结束后，`driver.log` 出现 `cell after-wait attempt 1: …`（下一格自动开始，无人干预）；
 4. `04-pass-final.txt` 为 `2`（wait-start 与 after-wait 各一格 pass）；
 5. `04-queue-final.txt` 里两格均 `done`；`after-wait` 减 `wait-start` 的epoch 差 ≥ 7200；
-6. 收摊：`workdir/NEEDS-ATTENTION.md` 再次出现「队列排空」，进程退出。
+6. 收摊：`.autoloop/state/NEEDS-ATTENTION.md` 再次出现「队列排空」，进程退出。
 
 ### 不符时怎么记录
 
@@ -289,7 +289,7 @@ cat workdir/wait-start | tee evidence/04-wait-start-epoch.txt
 - `driver.log` 出现 `machine-guard` / `admit did not pass` 拦停：多为 `max_wait_sec` 窗口不够或系统时钟跳变，记录拦截行原文与当时时间。
 - after-wait 格 red 且差值 < 7200：说明 admit 放行早了，记录 `driver.log` 里 admit 段原始日志。
 
-**备选「长 verify」法**（不用 admit）：把等待做成一格——`queue add -kind run -cmd 'sleep 7300' -timeout 10800 -verify '[ -f workdir/wait-start ]' <id>`。注意 run 格缺省超时 3600 秒会把 7300 秒的命令杀掉，`-timeout 10800` 必须显式给。等待期间判定同为：无新 journal 行、无 claude 进程、格子 verify 通过后下一格自动开始。
+**备选「长 verify」法**（不用 admit）：把等待做成一格——`queue add -kind run -cmd 'sleep 7300' -timeout 10800 -verify '[ -f .autoloop/state/wait-start ]' <id>`。注意 run 格缺省超时 3600 秒会把 7300 秒的命令杀掉，`-timeout 10800` 必须显式给。等待期间判定同为：无新 journal 行、无 claude 进程、格子 verify 通过后下一格自动开始。
 
 ---
 
@@ -316,10 +316,10 @@ head -1 autoloop | tee evidence/05-launcher-head.txt
 ```bash
 cd "<安装目录>"        # bin/ 的上级
 uname -s | tee evidence/05-uname.txt          # Git Bash 下应为 MINGW64_NT-* / MSYS_NT-*
-bash bin/autoloop -c autoloop.json validate 2>&1 | tee evidence/05-launcher-validate.txt
+bash bin/autoloop -c .autoloop/config/autoloop.json validate 2>&1 | tee evidence/05-launcher-validate.txt
 ```
 
-（`autoloop.json` 用第 1 项的最小配置包；若安装目录不宜放配置，用 `-c ~/autoloop-smoke/autoloop.json` 绝对路径。）
+（`.autoloop/config/autoloop.json` 用第 1 项的最小配置包；若安装目录不宜放配置，用 `-c ~/autoloop-smoke/.autoloop/config/autoloop.json` 绝对路径。）
 
 ### 期望结果（看到这些才算过）
 
@@ -347,26 +347,26 @@ bash bin/autoloop -c autoloop.json validate 2>&1 | tee evidence/05-launcher-vali
 
 ```bash
 mkdir -p ~/autoloop-lock-test/workdir && cd ~/autoloop-lock-test
-cp ~/autoloop-smoke/autoloop.json ~/autoloop-smoke/rules.md ~/autoloop-smoke/binding-smoke.md .
+cp ~/autoloop-smoke/.autoloop/config/autoloop.json ~/autoloop-smoke/rules.md ~/autoloop-smoke/binding-smoke.md .
 # 找到运行中的 exe 在 cache 里的真实路径：
 ps -W | grep -i autoloop          # 或 PowerShell: Get-Process autoloop* | Select-Object Path
 CACHE_BIN="<上一步得到的 cache 里 bin 目录的 Windows 路径，正斜杠即可>"
 
-"$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/autoloop.json" queue add -kind run \
+"$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/.autoloop/config/autoloop.json" queue add -kind run \
   -cmd 'sleep 600' -timeout 900 \
-  -verify 'test -f workdir/never-fails' -title '慢格 1' lock-1
-"$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/autoloop.json" queue add -kind run \
+  -verify 'test -f .autoloop/state/never-fails' -title '慢格 1' lock-1
+"$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/.autoloop/config/autoloop.json" queue add -kind run \
   -cmd 'sleep 600' -timeout 900 \
-  -verify 'test -f workdir/never-fails' -title '慢格 2' lock-2
-touch workdir/never-fails
-nohup "$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/autoloop.json" run >> workdir/driver.log 2>&1 &
+  -verify 'test -f .autoloop/state/never-fails' -title '慢格 2' lock-2
+touch .autoloop/state/never-fails
+nohup "$CACHE_BIN/autoloop.exe" -c "$HOME/autoloop-lock-test/.autoloop/config/autoloop.json" run >> .autoloop/state/driver.log 2>&1 &
 ```
 
 （状态放 `~/autoloop-lock-test/` 外部目录：即使 cache 被整仓换掉，证据也不丢；运行的 exe 本体在旧 cache 里——被测条件成立。）
 
 ### 逐步命令
 
-1. 发车 1 分钟后确认 lock-1 在跑：`grep "cell lock-1 attempt 1" workdir/driver.log`。
+1. 发车 1 分钟后确认 lock-1 在跑：`grep "cell lock-1 attempt 1" .autoloop/state/driver.log`。
 2. 触发更新（另开窗口）：
 
 ```bash
@@ -381,8 +381,8 @@ echo "== update end $(date) ==" | tee -a evidence/06-update.txt
 ```bash
 cd ~/autoloop-lock-test
 ps -W | grep -i autoloop | tee -a evidence/06-process.txt
-tail -5 workdir/driver.log | tee -a evidence/06-driverlog.txt
-grep -c pass workdir/journal.jsonl | tee -a evidence/06-pass-count.txt
+tail -5 .autoloop/state/driver.log | tee -a evidence/06-driverlog.txt
+grep -c pass .autoloop/state/journal.jsonl | tee -a evidence/06-pass-count.txt
 ls "<旧 cache bin 目录>" 2>&1 | tee -a evidence/06-oldcache.txt   # 旧副本是否还在
 ```
 
@@ -429,18 +429,18 @@ ls "<旧 cache bin 目录>" 2>&1 | tee -a evidence/06-oldcache.txt   # 旧副本
 附：附带核对结果（dist-bin / bin/ 布局 / LFS / 版本 / tag）记在备注栏或另附页。
 全部填完后把本表连同 `evidence/` 目录交给 autoloop 仓库，作为 §13.2 的验收记录；Windows 验收通过即解锁 §12 裁决 4（旧机制退役）与 §15/16/17 实现。
 
-## 附录 A：长跑包完整 `autoloop.json`（第 3、4 项用）
+## 附录 A：长跑包完整 `.autoloop/config/autoloop.json`（第 3、4 项用）
 
-相对路径（workdir、binding、admit 里的 `workdir/wait-start`）一律以配置目录为基准，即都在 `~/autoloop-smoke/` 下解析：
+相对路径（workdir、binding、admit 里的 `.autoloop/state/wait-start`）一律以配置目录为基准，即都在 `~/autoloop-smoke/` 下解析：
 
 ```json
 {
-  "workdir": "workdir",
+  "workdir": ".autoloop/state",
   "binding": "binding-smoke.md",
   "rules_file": "rules.md",
   "shell": "C:\\Program Files\\Git\\bin\\bash.exe",
   "admit": {
-    "cmd": "[ ! -f workdir/wait-start ] && exit 0; [ $(( $(date +%s) - $(stat -c %Y workdir/wait-start) )) -ge 7200 ]",
+    "cmd": "[ ! -f .autoloop/state/wait-start ] && exit 0; [ $(( $(date +%s) - $(stat -c %Y .autoloop/state/wait-start) )) -ge 7200 ]",
     "interval_sec": 300,
     "max_wait_sec": 9000
   },
@@ -452,4 +452,4 @@ ls "<旧 cache bin 目录>" 2>&1 | tee -a evidence/06-oldcache.txt   # 旧副本
 }
 ```
 
-字段说明：`admit.cmd` 在 `workdir/wait-start` 标记不存在时放行（首格得以发车），标记存在后须满 7200 秒才放行下一格；`interval_sec: 300`＝每 5 分钟试一次（每轮留一行 `admit waiting` 证据）；`max_wait_sec: 9000`＝最长等 2.5 小时，超窗即 `machine-guard` 拦停（比 7200 秒留了余量）。shell 路径含空格时 JSON 里也可写正斜杠 `"C:/Program Files/Git/bin/bash.exe"`。
+字段说明：`admit.cmd` 在 `.autoloop/state/wait-start` 标记不存在时放行（首格得以发车），标记存在后须满 7200 秒才放行下一格；`interval_sec: 300`＝每 5 分钟试一次（每轮留一行 `admit waiting` 证据）；`max_wait_sec: 9000`＝最长等 2.5 小时，超窗即 `machine-guard` 拦停（比 7200 秒留了余量）。shell 路径含空格时 JSON 里也可写正斜杠 `"C:/Program Files/Git/bin/bash.exe"`。

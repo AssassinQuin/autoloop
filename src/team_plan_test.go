@@ -14,7 +14,7 @@ import (
 func TestConfigTeamSectionRetired(t *testing.T) {
 	// team 段退役：模型分层收敛进 agents 注册表内置角色，写 team 直接报未知键
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	body := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"x","permission_mode":"auto"},
 		"team":{"planner_model":"opus-x"}}`, dir)
 	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
@@ -148,7 +148,7 @@ func TestQueueAddDecomposeFlag(t *testing.T) {
 		"--verify", "true", "--decompose", "big1"); code != 0 {
 		t.Fatalf("add with decompose: %d %s", code, out)
 	}
-	q, err := LoadQueue(filepath.Join(filepath.Dir(cfgPath), "workdir", "queue.json"))
+	q, err := LoadQueue(filepath.Join(projectRoot(cfgPath), ".autoloop", "state", "workdir", "queue.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

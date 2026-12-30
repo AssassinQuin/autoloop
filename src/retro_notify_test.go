@@ -17,9 +17,9 @@ import (
 
 func TestConfigRetroNotifyKeys(t *testing.T) {
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	body := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"x","permission_mode":"auto"},
-		"retro_every":10,"max_retros":4,"notify":"osascript -e 'ok'","report_minutes":30}`, dir)
+		"retro_every":10,"max_retros":4,"notify":"osascript -e 'ok'","report_minutes":30}`, filepath.Join(dir, ".autoloop", "state"))
 	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestQueueRmPendingOnly(t *testing.T) {
 		t.Fatalf("add: %d %s", code, out)
 	}
 	// 把 c1 改成 blocked，再 rm 必须被拒
-	qpath := filepath.Join(filepath.Dir(cfgPath), "workdir", "queue.json")
+	qpath := filepath.Join(projectRoot(cfgPath), ".autoloop", "state", "workdir", "queue.json")
 	q, err := LoadQueue(qpath)
 	if err != nil {
 		t.Fatal(err)

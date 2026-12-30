@@ -2,7 +2,7 @@
 /bin/
 dist-bin/
 src/wd/
-workdir/
+/.autoloop/
 src/src
 src/src.exe
-/autoloop.json
+/autoloop*.json

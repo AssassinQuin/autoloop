@@ -10,7 +10,7 @@ import (
 
 func TestInitScaffoldsProject(t *testing.T) {
 	dir := t.TempDir()
-	cfgFile := filepath.Join(dir, "autoloop.json")
+	cfgFile := testConfigPath(t, dir)
 	// 注入假的本机能力：一个 user 级 MCP + 一个插件 MCP + 插件缓存
 	home := dir
 	userJSON := filepath.Join(home, ".claude.json")
@@ -43,7 +43,7 @@ func TestInitScaffoldsProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(data)
-	for _, want := range []string{`"private/autoloop"`, `"mcp_allow": []`, `"AskUserQuestion"`, `"agents": {}`} {
+	for _, want := range []string{`".autoloop/state"`, `"mcp_allow": []`, `"AskUserQuestion"`, `"agents": {}`} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("scaffold missing %s:\n%s", want, s)
 		}
@@ -52,10 +52,10 @@ func TestInitScaffoldsProject(t *testing.T) {
 		t.Fatalf("scaffold must pass LoadConfig: %v", err)
 	}
 	// 知识文件骨架
-	if data, err = os.ReadFile(filepath.Join(dir, "private", "autoloop", "binding.md")); err != nil || !strings.Contains(string(data), "模板：全绿") {
+	if data, err = os.ReadFile(filepath.Join(dir, ".autoloop", "state", "binding.md")); err != nil || !strings.Contains(string(data), "模板：全绿") {
 		t.Fatalf("binding scaffold should come from template: err=%v data=%q", err, data)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".claude", "agents")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, ".autoloop", "agents")); !os.IsNotExist(err) {
 		t.Fatal("unexpected project agents")
 	}
 	// 再跑一次必须拒绝——init 不覆盖
@@ -64,16 +64,16 @@ func TestInitScaffoldsProject(t *testing.T) {
 	}
 }
 
-// 测什么：init 扫描项目栈后以注册形式生成项目级 .claude/agents 最小子 agent。
+// 测什么：init 扫描项目栈后以注册形式生成项目级 .autoloop/agents 最小子 agent。
 // 输入：含 go.mod 的临时项目 + 预置一个 autoloop- 前缀同名旧 agent 文件。
 // 期望：按栈生成 autoloop-coder/autoloop-reviewer（含栈测试命令）；文件不设
 // tools 白名单并声明能力归项目装配；已有文件原样保留。
 func TestInitGeneratesProjectAgents(t *testing.T) {
 	dir := t.TempDir()
-	cfgFile := filepath.Join(dir, "autoloop.json")
+	cfgFile := testConfigPath(t, dir)
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.22\n"), 0o644)
 	// 预置旧 autoloop-reviewer agent——init 不覆盖项目已有配置
-	old := filepath.Join(dir, ".claude", "agents", "autoloop-reviewer.md")
+	old := filepath.Join(dir, ".autoloop", "agents", "autoloop-reviewer.md")
 	os.MkdirAll(filepath.Dir(old), 0o755)
 	os.WriteFile(old, []byte("---\nname: coder\n---\n旧的"), 0o644)
 
@@ -94,7 +94,7 @@ func TestInitGeneratesProjectAgents(t *testing.T) {
 	if err != nil || !strings.Contains(string(coder), "旧的") {
 		t.Fatalf("existing project agent must not be overwritten: err=%v data=%q", err, coder)
 	}
-	newCoder, err := os.ReadFile(filepath.Join(dir, ".claude", "agents", "autoloop-coder.md"))
+	newCoder, err := os.ReadFile(filepath.Join(dir, ".autoloop", "agents", "autoloop-coder.md"))
 	if err != nil {
 		t.Fatalf("coder agent should be generated: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestInitGeneratesProjectAgents(t *testing.T) {
 // 期望：生成文件含替换后的栈标签、栈测试命令与模板自定义标记，无残留占位。
 func TestInitAgentTemplatesTakePrecedence(t *testing.T) {
 	dir := t.TempDir()
-	cfgFile := filepath.Join(dir, "autoloop.json")
+	cfgFile := testConfigPath(t, dir)
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.22\n"), 0o644)
 
 	tplDir := filepath.Join(dir, "docs")
@@ -139,7 +139,7 @@ func TestInitAgentTemplatesTakePrecedence(t *testing.T) {
 	if err := cmdInit([]string{"--project-agents"}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, ".claude", "agents", "autoloop-coder.md"))
+	data, err := os.ReadFile(filepath.Join(dir, ".autoloop", "agents", "autoloop-coder.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,8 +59,8 @@ func TestValidateBypassWarning(t *testing.T) {
 func TestValidateReportsBadShell(t *testing.T) {
 	bin := buildDriver(t)
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "autoloop.json")
-	cfg := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/no/such/shell-xyz","agent":{"cmd":"claude -p","permission_mode":"auto"}}`, filepath.Join(dir, "wd"))
+	cfgPath := testConfigPath(t, dir)
+	cfg := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/no/such/shell-xyz","agent":{"cmd":"claude -p","permission_mode":"auto"}}`, filepath.Join(dir, ".autoloop", "state", "wd"))
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}

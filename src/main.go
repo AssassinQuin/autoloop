@@ -17,8 +17,8 @@ var (
 	driverHash    = "none"
 )
 
-// cfgPath 是全局配置路径，由 -c 指定，缺省当前目录的 autoloop.json。
-var cfgPath = "autoloop.json"
+// cfgPath 是全局配置路径，由 -c 指定，仅使用工作树内的隐藏配置。
+var cfgPath = localConfig
 
 func main() {
 	args := os.Args[1:]

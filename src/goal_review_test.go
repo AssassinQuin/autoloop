@@ -36,7 +36,7 @@ else
   echo v2 > stage
  else
   echo v1 > stage
-  touch workdir/STOP
+  touch .autoloop/state/workdir/STOP
  fi
  echo '{"type":"result","result":"已暂存"}'
 fi

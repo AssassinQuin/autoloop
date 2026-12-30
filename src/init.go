@@ -56,8 +56,11 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	root := filepath.Dir(cfgAbs)
-	if _, err := os.Stat(cfgAbs); err == nil {
+	root, err := configRoot(cfgAbs)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(cfgAbs); err == nil {
 		return fmt.Errorf("init: %s already exists — init never overwrites; edit it or run validate", cfgAbs)
 	}
 
@@ -87,10 +90,13 @@ func cmdInit(args []string) error {
 		Agent         agentScaffold `json:"agent"`
 		Agents        struct{}      `json:"agents"`
 	}{}
-	cfg.Workdir = filepath.ToSlash(filepath.Join("private", "autoloop"))
+	cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state"))
+	if name := filepath.Base(cfgAbs); name != filepath.Base(localConfig) {
+		cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state", name))
+	}
 	cfg.Goal = goal
 	if goal != nil || *verify != "" {
-		cfg.Workdir = filepath.ToSlash(filepath.Join("private", "autoloop", filepath.Base(cfgAbs)+".goal"))
+		cfg.Workdir = filepath.ToSlash(filepath.Join(".autoloop", "state", filepath.Base(cfgAbs)+".goal"))
 		if _, err := os.Stat(filepath.Join(root, cfg.Workdir)); !os.IsNotExist(err) {
 			return fmt.Errorf("goal workdir already exists or inaccessible: %s", cfg.Workdir)
 		}
@@ -112,7 +118,13 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(cfgAbs, append(data, '\n'), 0o644); err != nil {
+	if err := prepareLocal(root); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgAbs), 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(cfgAbs, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 
@@ -134,7 +146,7 @@ func cmdInit(args []string) error {
 	if *provider == "claude" {
 		fmt.Fprintf(&b, "Claude Code (%s)，默认不挂载 MCP。\n", claudeForm)
 		if *seed {
-			generated, skipped, err := writeProjectAgents(selfExe, filepath.Join(root, ".claude", "agents"), stacks)
+			generated, skipped, err := writeProjectAgents(selfExe, filepath.Join(root, ".autoloop", "agents"), stacks)
 			if err != nil {
 				return err
 			}
@@ -202,7 +214,7 @@ func projectAgentContent(selfExe, role, stack string) (string, error) {
 	return strings.ReplaceAll(strings.ReplaceAll(body, "__STACK__", stack), "__TEST_CMD__", testCmd), nil
 }
 
-// writeProjectAgents 把最小子 agent 写进 .claude/agents：已有文件一律跳过
+// writeProjectAgents 把最小子 agent 写进 .autoloop/agents：已有文件一律跳过
 // （init 不覆盖项目已有配置）。内容来自插件模板（projectAgentContent）。
 // selfExe 供模板定位；返回生成与跳过的名字。
 func writeProjectAgents(selfExe, agentDir string, stacks []string) (generated, skipped []string, err error) {
@@ -226,7 +238,7 @@ func writeProjectAgents(selfExe, agentDir string, stacks []string) (generated, s
 		if err != nil {
 			return generated, skipped, err
 		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			return generated, skipped, err
 		}
 		generated = append(generated, name)

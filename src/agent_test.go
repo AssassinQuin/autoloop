@@ -41,11 +41,11 @@ func fakeEnv(t *testing.T, jsonBody, exitCode string) (cfg Config, selfExe strin
 		t.Fatal(err)
 	}
 	// 生产侧由驱动器启动时创建 workdir；测试里自己建（exec 的 Dir 不存在会 Start 失败）
-	if err := os.MkdirAll(filepath.Join(dir, "workdir"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, ".autoloop", "state", "workdir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cfg = Config{
-		Workdir: filepath.Join(dir, "workdir"), Shell: "/bin/sh", Binding: bindingPath,
+		Workdir: filepath.Join(dir, ".autoloop", "state", "workdir"), Shell: "/bin/sh", Binding: bindingPath,
 		Env: map[string]string{
 			"PROMPT_OUT": filepath.Join(dir, "prompt.txt"),
 			"ARGS_OUT":   filepath.Join(dir, "args.txt"),

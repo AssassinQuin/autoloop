@@ -12,7 +12,7 @@ import (
 func TestQuickGoalRun(t *testing.T) {
 	bin := buildDriver(t)
 	root := t.TempDir()
-	path := filepath.Join(root, "autoloop.json")
+	path := testConfigPath(t, root)
 	cli := func(ok bool, args ...string) {
 		code, out := cliRun(t, bin, append([]string{"-c", path}, args...)...)
 		if (code == 0) != ok {

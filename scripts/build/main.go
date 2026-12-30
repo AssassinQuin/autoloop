@@ -28,7 +28,7 @@ var platforms = []struct{ os, arch, name string }{
 var files = []string{
 	".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
 	"skills/autoloop/SKILL.md", "templates/agents/autoloop-coder.md", "templates/agents/autoloop-reviewer.md",
-	"docs/design.md", "docs/binding-template.md", "docs/binding-autoloop.md", "rules.md", "README.md", "LICENSE",
+	"docs/design.md", "docs/binding-template.md", "rules.md", "README.md", "LICENSE",
 }
 
 type manifest struct {

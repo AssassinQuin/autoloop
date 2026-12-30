@@ -227,11 +227,11 @@ func TestMCPBundledExtraArgsOrder(t *testing.T) {
 
 func TestConfigMCPAndBundled(t *testing.T) {
 	cfgJSON := `{
-	  "workdir": "wd", "binding": "b.md", "shell": "/bin/sh",
+	  "workdir": ".autoloop/state/wd", "binding": "b.md", "shell": "/bin/sh",
 	  "agent": {"cmd": "claude -p", "permission_mode": "auto",
 	            "mcp_allow": ["ssh-mcp", "context-mode"], "bundled_skills": false}
 	}`
-	p := filepath.Join(t.TempDir(), "autoloop.json")
+	p := testConfigPath(t, t.TempDir())
 	if err := os.WriteFile(p, []byte(cfgJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -246,8 +246,8 @@ func TestConfigMCPAndBundled(t *testing.T) {
 		t.Fatal("bundled_skills:false lost")
 	}
 	// 缺省 = true（不碰）
-	p2 := filepath.Join(t.TempDir(), "autoloop.json")
-	minimal := `{"workdir":"wd","binding":"b","shell":"/bin/sh","agent":{"cmd":"claude -p","permission_mode":"auto"}}`
+	p2 := testConfigPath(t, t.TempDir())
+	minimal := `{"workdir":".autoloop/state/wd","binding":"b","shell":"/bin/sh","agent":{"cmd":"claude -p","permission_mode":"auto"}}`
 	if err := os.WriteFile(p2, []byte(minimal), 0o644); err != nil {
 		t.Fatal(err)
 	}

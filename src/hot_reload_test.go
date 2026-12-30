@@ -3,7 +3,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +40,8 @@ func TestBuildPromptRuntimeNote(t *testing.T) {
 // 期望：安全键更新、cmd 不变；坏文件报错且配置零变动。
 func TestReloadHotSafeKeys(t *testing.T) {
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "cfg.json")
-	oldJSON := `{"workdir":"wd","binding":"b.md","shell":"/bin/bash",
+	cfgPath := testConfigPath(t, dir)
+	oldJSON := `{"workdir":".autoloop/state/wd","binding":"b.md","shell":"/bin/bash",
 		"agent":{"cmd":"claude -p","permission_mode":"auto","mcp_allow":["a"],"model":"m1"}}`
 	if err := os.WriteFile(cfgPath, []byte(oldJSON), 0o644); err != nil {
 		t.Fatal(err)
@@ -51,7 +50,7 @@ func TestReloadHotSafeKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newJSON := `{"workdir":"wd","binding":"b.md","shell":"/bin/bash","verify_timeout_sec":1200,"retro_every":5,
+	newJSON := `{"workdir":".autoloop/state/wd","binding":"b.md","shell":"/bin/bash","verify_timeout_sec":1200,"retro_every":5,
 		"agent":{"cmd":"claude --dangerously-skip-permissions -p","permission_mode":"auto","mcp_allow":["a","b"]}}`
 	if err := os.WriteFile(cfgPath, []byte(newJSON), 0o644); err != nil {
 		t.Fatal(err)

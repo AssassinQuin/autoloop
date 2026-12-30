@@ -69,10 +69,10 @@ func TestModelSelection(t *testing.T) {
 
 func TestConfigModelAndLessonsFile(t *testing.T) {
 	cfgJSON := `{
-	  "workdir": "wd", "binding": "b.md", "shell": "/bin/sh", "lessons_file": "lessons.md",
+	  "workdir": ".autoloop/state/wd", "binding": "b.md", "shell": "/bin/sh", "lessons_file": "lessons.md",
 	  "agent": {"cmd": "claude -p", "permission_mode": "auto", "model": "glm-5.3"}
 	}`
-	p := filepath.Join(t.TempDir(), "autoloop.json")
+	p := testConfigPath(t, t.TempDir())
 	if err := os.WriteFile(p, []byte(cfgJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestConfigModelAndLessonsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("model/lessons_file must parse: %v", err)
 	}
-	if cfg.Agent.Model != "glm-5.3" || cfg.LessonsFile != filepath.Join(filepath.Dir(p), "lessons.md", "") {
+	if cfg.Agent.Model != "glm-5.3" || cfg.LessonsFile != filepath.Join(projectRoot(p), "lessons.md", "") {
 		t.Fatalf("fields lost: model=%q lessons=%q", cfg.Agent.Model, cfg.LessonsFile)
 	}
 }
@@ -178,10 +178,10 @@ func TestLessonsFreshPerSpawn(t *testing.T) {
 
 func TestRulesFileConfigField(t *testing.T) {
 	cfgJSON := `{
-	  "workdir": "wd", "binding": "b.md", "shell": "/bin/sh", "rules_file": "my/rules.md",
+	  "workdir": ".autoloop/state/wd", "binding": "b.md", "shell": "/bin/sh", "rules_file": "my/rules.md",
 	  "agent": {"cmd": "claude -p", "permission_mode": "auto"}
 	}`
-	p := filepath.Join(t.TempDir(), "autoloop.json")
+	p := testConfigPath(t, t.TempDir())
 	if err := os.WriteFile(p, []byte(cfgJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestRulesFileConfigField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rules_file must parse: %v", err)
 	}
-	if cfg.RulesFile != filepath.Join(filepath.Dir(p), "my/rules.md", "") {
+	if cfg.RulesFile != filepath.Join(projectRoot(p), "my/rules.md", "") {
 		t.Fatalf("rules_file lost: %q", cfg.RulesFile)
 	}
 

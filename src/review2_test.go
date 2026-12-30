@@ -202,8 +202,8 @@ func TestReloadMergedDeletion(t *testing.T) {
 // R14: 相对路径以配置文件所在目录为基准——从任何目录调用都指向同一份状态。
 func TestConfigPathsRelativeToConfigDir(t *testing.T) {
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "autoloop.json")
-	body := `{"workdir":"work","binding":"binding.md","shell":"/bin/sh","agent":{"cmd":"claude","permission_mode":"dontAsk"}}`
+	cfgPath := testConfigPath(t, dir)
+	body := `{"workdir":".autoloop/state/work","binding":"binding.md","shell":"/bin/sh","agent":{"cmd":"claude","permission_mode":"dontAsk"}}`
 	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestConfigPathsRelativeToConfigDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Workdir != filepath.Join(dir, "work") {
+	if cfg.Workdir != filepath.Join(dir, ".autoloop", "state", "work") {
 		t.Fatalf("workdir should resolve under config dir: %q", cfg.Workdir)
 	}
 	if cfg.Binding != filepath.Join(dir, "binding.md") {

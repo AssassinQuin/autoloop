@@ -235,17 +235,17 @@ func TestRefillInsertion(t *testing.T) {
 
 func TestRunEntryCorruptQueue(t *testing.T) {
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	// workdir 用绝对路径：Run 按自己进程的 cwd 解析相对路径（生产语义如此）
-	cfgBody := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"x","permission_mode":"auto"}}`, filepath.Join(dir, "wd"))
+	cfgBody := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"x","permission_mode":"auto"}}`, filepath.Join(dir, ".autoloop", "state", "wd"))
 	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "wd"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, ".autoloop", "state", "wd"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// 坏 queue 在 Run 入口报错带行号，绝不 panic、绝不静默当空队列
-	if err := os.WriteFile(filepath.Join(dir, "wd", "queue.json"), []byte("{\"cells\": [{\"id\""), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".autoloop", "state", "wd", "queue.json"), []byte("{\"cells\": [{\"id\""), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	err := Run(context.Background(), cfgPath)

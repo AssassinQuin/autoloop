@@ -15,11 +15,11 @@ import (
 func TestSigtermKillsInflightCell(t *testing.T) {
 	bin := buildDriver(t)
 	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
+	workdir := filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("规则。"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -211,7 +211,7 @@
 - [ ] **Step 1: 设计与计划文档迁入插件仓库** `docs/`（拷贝，内容不变）。
 - [ ] **Step 2: 建远端并推送**（负责人已明确「单独推送远程」）。用 `gh repo create autoloop --private --source . --push`（私有仓库；建公开仓库属外发动作，默认私有，负责人要公开再改）。
 - [ ] **Step 3: 本仓库绑定落盘**（权限模式 `auto`，`agent.cmd` 用 `claude -p`；preflight 用本仓库「全绿」两条命令的容器版）。
-- [ ] **Step 4: 冒烟**。Run: `<插件仓库根>/dist/autoloop/bin/autoloop validate -c autoloop.json`（来源项目 根）。Expected: 全过；Windows 侧验证留给负责人（spec 第 13 节）。
+- [ ] **Step 4: 冒烟**。Run: `<插件仓库根>/dist/autoloop/bin/autoloop validate -c .autoloop/config/autoloop.json`（来源项目 根）。Expected: 全过；Windows 侧验证留给负责人（spec 第 13 节）。
 - [ ] **Step 5: 两仓库各自 Commit**；来源项目 的提交信息注明插件仓库地址。
 
 ## 自审记录

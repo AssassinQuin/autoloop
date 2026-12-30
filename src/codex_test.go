@@ -45,7 +45,7 @@ func TestCodexInit(t *testing.T) {
 	old := cfgPath
 	defer func() { cfgPath = old }()
 	dir := t.TempDir()
-	cfgPath = filepath.Join(dir, "autoloop.json")
+	cfgPath = testConfigPath(t, dir)
 	if err := cmdInit([]string{"--provider", "codex"}); err != nil {
 		t.Fatal(err)
 	}

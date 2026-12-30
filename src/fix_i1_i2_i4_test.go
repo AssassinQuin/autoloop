@@ -15,11 +15,11 @@ import (
 func TestAdmitRunsEveryLoopIteration(t *testing.T) {
 	bin := buildDriver(t)
 	dir := t.TempDir()
-	workdir := filepath.Join(dir, "workdir")
+	workdir := filepath.Join(dir, ".autoloop", "state", "workdir")
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfgPath := filepath.Join(dir, "autoloop.json")
+	cfgPath := testConfigPath(t, dir)
 	// 守护脚本：每次调用计数 +1，恒放行
 	counter := filepath.Join(dir, "count")
 	gate := filepath.Join(dir, "gate.sh")

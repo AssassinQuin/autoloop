@@ -11,8 +11,8 @@ import (
 
 func roleTestCfg(t *testing.T, dir, extra string) string {
 	t.Helper()
-	cfgPath := filepath.Join(dir, "autoloop.json")
-	body := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"claude -p","permission_mode":"auto","model":"base-model","max_turns":200}%s}`, filepath.Join(dir, "workdir"), extra)
+	cfgPath := testConfigPath(t, dir)
+	body := fmt.Sprintf(`{"workdir":%q,"binding":"b.md","shell":"/bin/sh","agent":{"cmd":"claude -p","permission_mode":"auto","model":"base-model","max_turns":200}%s}`, filepath.Join(dir, ".autoloop", "state", "workdir"), extra)
 	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestQueueAddAgentRole(t *testing.T) {
 		"--verify", "true", "--agent", "coder", "c1"); code != 0 {
 		t.Fatalf("add with registered role: %d %s", code, out)
 	}
-	q, err := LoadQueue(filepath.Join(dir, "workdir", "queue.json"))
+	q, err := LoadQueue(filepath.Join(dir, ".autoloop", "state", "workdir", "queue.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

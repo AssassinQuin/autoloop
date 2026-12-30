@@ -43,13 +43,13 @@ func TestAgentExtraArgsPassthrough(t *testing.T) {
 
 func TestConfigAgentNewFields(t *testing.T) {
 	cfgJSON := `{
-	  "workdir": "wd", "binding": "b.md", "shell": "/bin/sh",
+	  "workdir": ".autoloop/state/wd", "binding": "b.md", "shell": "/bin/sh",
 	  "agent": {"cmd": "claude -p", "permission_mode": "auto",
 	            "extra_args": ["--model", "glm-5.3"],
 	            "max_wall_minutes": 25, "quiet_minutes": 10}
 	}`
 	dir := t.TempDir()
-	p := filepath.Join(dir, "autoloop.json")
+	p := testConfigPath(t, dir)
 	if err := os.WriteFile(p, []byte(cfgJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -139,7 +139,7 @@ autoloop/
 
 ## 9. 项目配置
 
-`autoloop.json`（纯数据，不用 Python，标准库可读）。校验出错时逐条报出，不带病启动。未知键逐条报（顶层与 `agent`/`admit` 嵌套都查）——拼错的预算键不会静默失效。相对路径（`workdir`、`binding`、`rules_file`、`lessons_file`）以配置文件所在目录为基准解析，从任何目录调用 `run`/`status` 都指向同一份状态。
+`autoloop.json`（纯数据，不用 Python，标准库可读）。校验出错时逐条报出，不带病启动。未知键逐条报（顶层与 `agent`/`admit` 嵌套都查）——拼错的预算键不会静默失效。相对路径（`workdir`、`binding`、`rules_file`、`lessons_file`）在 `.autoloop/config/` 下以项目根为基准解析，从任何目录调用 `run`/`status` 都指向同一份状态。
 
 - `workdir`：状态与日志目录。
 - `binding`：项目绑定文件路径。
@@ -281,7 +281,7 @@ autoloop/
 
 marketplace 指向 `dist/autoloop`。bin 下的 autoloop 保持 Apple Silicon 路径，autoloop.exe 对应 Windows x64，其余文件按系统和架构命名。每个程序内嵌项目绑定模板、项目角色模板与默认规则。发布清单 release.json 保存源文件摘要、版本和各平台二进制摘要，-check 同时逐项比对发布资源。历史规划和验收记录仅保存在源码仓库。version 输出当前程序平台、路径和版本，当相邻 AutoLoop 插件清单版本不一致时返回错误。
 
-**项目隔离（负责人 2026-12-28 定稿「用户级别插件，项目级别任务，所有信息保存在自己项目目录中，不提交 git」）**：①插件装 user 级——技能入口处处可见，发不发车由各项目自己决定；②任务层全项目级：`autoloop.json`、绑定文件、workdir（queue/journal/logs/锁）、驱动器二进制副本（钉在项目内如 `private/autoloop/bin/`）一律放本项目目录，绑定文件禁止引用其他仓库的 dist 路径或裸 `autoloop`——当日已断开各接入项目对本仓库 dist 的跨仓库引用；③这些项目内信息不入库：workdir 与各项目私目录（如 `private/`）由项目各自 gitignore，本仓库自己的 `autoloop.json` 亦入 ignore；不提交 git。
+**项目隔离**：插件按用户安装。默认在各工作树的 `.autoloop/config/autoloop.json` 保存配置，`.autoloop/state/` 保存绑定、队列、日志与锁。init 创建仅含 `*` 的本地忽略文件。显式 -c 也只读该配置目录的 JSON，workdir 必须在 .autoloop/state 下。发现旧布局由模型先迁移，驱动不回退。项目内的驱动副本与运行记录不入库，不跨工作树复用队列。
 
 ## 18. 团队、模型分层与拆解（已实现，负责人 2026-12-28 三条指令）
 
@@ -330,7 +330,7 @@ Codex 通过 stdin 接收提示词。只解析 stdout JSONL，正常结束要求
   "worker":  {"model": "…便宜模型…"},
   "planner": {"model": "…更强模型…", "max_turns": 60},
   "coder":   {"model": "…", "disallowed_tools": []},
-  "docs":    {"model": "…", "rules_file": "private/autoloop/rules-docs.md"}
+  "docs":    {"model": "…", "rules_file": ".autoloop/state/rules-docs.md"}
 }
 ```
 

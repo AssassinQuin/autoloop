@@ -18,9 +18,9 @@ autoloop：自主循环执行插件。负责人离开期间，外部 Go 驱动�
 go run ./scripts/build                # 五平台交叉编译 + 组装 dist/autoloop 插件目录
 cd src && go test ./...              # 全部测试（含七情形 e2e）
 cd src && go test -run TestE2EBRedStops -v   # 跑单个测试
-./dist/autoloop/bin/autoloop -c autoloop.json validate   # 验收入口：配置/shell/各角色命令/workdir/绑定一次核完
-./dist/autoloop/bin/autoloop -c autoloop.json preflight  # 绑定文件定义的「全绿」
-./dist/autoloop/bin/autoloop -c autoloop.json status     # 面板（队列/锁/Token 用量）
+./dist/autoloop/bin/autoloop -c .autoloop/config/autoloop.json validate   # 验收入口：配置/shell/各角色命令/workdir/绑定一次核完
+./dist/autoloop/bin/autoloop -c .autoloop/config/autoloop.json preflight  # 绑定文件定义的「全绿」
+./dist/autoloop/bin/autoloop -c .autoloop/config/autoloop.json status     # 面板（队列/锁/Token 用量）
 claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清单校验（两处都要过）
 ```
 
@@ -28,7 +28,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 ## 架构（需要跨文件读才明白的部分）
 
-**数据流**：`autoloop.json`（workdir/binding/agent 参数/上限）→ `runner.go` 主循环取格 → agent 格经 `process.go` 以 stdin 喂提示词按 provider 调 `claude -p` 或 `codex exec --json`（agentSession 实现在 claude.go 和 codex.go）（提示词 = 公共规则和角色分段 + 绑定文件 + 任务 brief + journal 尾部证据，拼装在 `prompt.go`）→ 退出后跑该格 `verify` 命令 → 判级写 `store.go` 的 queue.json/journal.jsonl。完成判定只认 verify 退出码，与模型回复内容无关。
+**数据流**：`.autoloop/config/autoloop.json`（workdir/binding/agent 参数/上限）→ `runner.go` 主循环取格 → agent 格经 `process.go` 以 stdin 喂提示词按 provider 调 `claude -p` 或 `codex exec --json`（agentSession 实现在 claude.go 和 codex.go）（提示词 = 公共规则和角色分段 + 绑定文件 + 任务 brief + journal 尾部证据，拼装在 `prompt.go`）→ 退出后跑该格 `verify` 命令 → 判级写 `store.go` 的 queue.json/journal.jsonl。完成判定只认 verify 退出码，与模型回复内容无关。
 
 **判级分两本账**（`runner.go`）：格子红（verify 不过）烧该格重试数，`max_retries` 尽则 blocked 拦停；基础设施故障（agent 起不来、结果 JSON 拿不到、queue 保存/重读失败）不烧重试，**连续两次即停机**。`subtype:error_max_turns` 按格子红不算基础设施故障。异常停机写 `workdir/NEEDS-ATTENTION.md`。
 
@@ -51,7 +51,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 - `src/` 零第三方依赖（go.mod 无 require）；无 Python；目标 5 平台 `CGO_ENABLED=0`（windows/amd64、darwin、linux 各 amd64/arm64）。
 - 文件读写一律 UTF-8、LF；提示词永远走 stdin 不走 argv；注释中文、报错英文。
 - 注释纪律：WHY 不复述 WHAT、禁补丁式叙事与日期戳（变更历史进 commit message）、测试注释三要素（测什么｜输入｜期望）。commit message 中文一句话，不放署名脚注。
-- `workdir/`、`autoloop.json`（根）、`dist-bin/`、根 `bin/` 不入库；`dist/autoloop` 组装产物与五个平台二进制入库随发（§17 裁决）。
+- `.autoloop/`、`dist-bin/`、根 `bin/` 不入库；`dist/autoloop` 组装产物与五个平台二进制入库随发（§17 裁决）。
 - **重建二进制用 `go run ./scripts/build`，不要 `go build -o` 直覆 `dist/autoloop/bin/autoloop`**：构建脚本用同目录临时文件和原子替换 换 inode，因为驱动器可能正从这个路径跑着，原地覆写会被 macOS 签名校验 SIGKILL。
 - `init --provider codex` 只生成项目配置与知识文件。跨后端角色只继承时间限制和 `context_chars`。会话内 `subagent_models` 按后端独立配置，`status --models` 统计主会话请求模型。Codex 仅允许 read-only/workspace-write，详见设计 §19。
 - MCP 分配见设计 §19。显式 `mcp_allow: []` 禁用全部配置服务。CC 会话内助手用 `subagent_mcp` 细分，Codex 要用独立队列角色限制名单。不要把 MCP 原始探测输出写入日志。

@@ -12,7 +12,7 @@ import (
 // writeCfg 是测试辅助：把 JSON 写进临时文件返回路径。
 func writeCfg(t *testing.T, body string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "autoloop.json")
+	p := testConfigPath(t, t.TempDir())
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func writeCfg(t *testing.T, body string) string {
 }
 
 const minimalCfg = `{
-  "workdir": "wd",
+  "workdir": ".autoloop/state/wd",
   "binding": "binding.md",
   "shell": "/bin/bash",
   "agent": {"cmd": "claude -p", "permission_mode": "auto"}
@@ -32,9 +32,9 @@ func TestLoadConfigValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("minimal config rejected: %v", err)
 	}
-	dir := filepath.Dir(cfgPath)
+	dir := projectRoot(cfgPath)
 	// 相对路径以配置文件所在目录为基准——从任何目录调用都指向同一份状态
-	if cfg.Workdir != filepath.Join(dir, "wd") || cfg.Binding != filepath.Join(dir, "binding.md") || cfg.Shell != "/bin/bash" {
+	if cfg.Workdir != filepath.Join(dir, ".autoloop", "state", "wd") || cfg.Binding != filepath.Join(dir, "binding.md") || cfg.Shell != "/bin/bash" {
 		t.Fatalf("string fields roundtrip broken: %+v", cfg)
 	}
 	if cfg.Agent.Cmd != "claude -p" || cfg.Agent.PermissionMode != "auto" {
@@ -52,10 +52,10 @@ func TestLoadConfigValid(t *testing.T) {
 func TestLoadConfigMissingFields(t *testing.T) {
 	cases := map[string]string{
 		"workdir":    `{"binding":"b","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto"}}`,
-		"binding":    `{"workdir":"w","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto"}}`,
-		"shell":      `{"workdir":"w","binding":"b","agent":{"cmd":"c","permission_mode":"auto"}}`,
-		"cmd":        `{"workdir":"w","binding":"b","shell":"/bin/bash","agent":{"permission_mode":"auto"}}`,
-		"permission": `{"workdir":"w","binding":"b","shell":"/bin/bash","agent":{"cmd":"c"}}`,
+		"binding":    `{"workdir":".autoloop/state/w","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto"}}`,
+		"shell":      `{"workdir":".autoloop/state/w","binding":"b","agent":{"cmd":"c","permission_mode":"auto"}}`,
+		"cmd":        `{"workdir":".autoloop/state/w","binding":"b","shell":"/bin/bash","agent":{"permission_mode":"auto"}}`,
+		"permission": `{"workdir":".autoloop/state/w","binding":"b","shell":"/bin/bash","agent":{"cmd":"c"}}`,
 	}
 	for name, body := range cases {
 		_, err := LoadConfig(writeCfg(t, body))
@@ -105,7 +105,7 @@ func TestLoadConfigNestedUnknownKey(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "agent") || !strings.Contains(err.Error(), "max_turms") || !strings.Contains(err.Error(), "unknown") {
 		t.Fatalf("agent nested unknown key should be reported: %v", err)
 	}
-	admitTypo := `{"workdir":"w","binding":"b","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto"},"admit":{"cmd":"x","interval_sec":1,"max_wait_sec":2,"intervalsec":3}}`
+	admitTypo := `{"workdir":".autoloop/state/w","binding":"b","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto"},"admit":{"cmd":"x","interval_sec":1,"max_wait_sec":2,"intervalsec":3}}`
 	_, err = LoadConfig(writeCfg(t, admitTypo))
 	if err == nil || !strings.Contains(err.Error(), "admit") || !strings.Contains(err.Error(), "intervalsec") {
 		t.Fatalf("admit nested unknown key should be reported: %v", err)
@@ -117,7 +117,7 @@ func TestLoadConfigBounds(t *testing.T) {
 		"min_window":   strings.Replace(minimalCfg, `"workdir"`, `"min_window": 1, "workdir"`, 1),
 		"max_attempts": strings.Replace(minimalCfg, `"workdir"`, `"max_attempts": 0, "workdir"`, 1),
 		"max_retries":  strings.Replace(minimalCfg, `"workdir"`, `"max_retries": -1, "workdir"`, 1),
-		"max_turns":    `{"workdir":"w","binding":"b","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto","max_turns":0}}`,
+		"max_turns":    `{"workdir":".autoloop/state/w","binding":"b","shell":"/bin/bash","agent":{"cmd":"c","permission_mode":"auto","max_turns":0}}`,
 	}
 	for name, body := range cases {
 		_, err := LoadConfig(writeCfg(t, body))

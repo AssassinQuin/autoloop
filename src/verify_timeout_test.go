@@ -12,11 +12,11 @@ import (
 func TestVerifyTimeoutConfig(t *testing.T) {
 	dir := t.TempDir()
 	write := func(body string) string {
-		p := dir + "/cfg.json"
+		p := testConfigPath(t, dir)
 		os.WriteFile(p, []byte(body), 0o644)
 		return p
 	}
-	base := `{"workdir":"wd","binding":"b.md","shell":"/bin/bash","agent":{"cmd":"claude -p","permission_mode":"auto"}}`
+	base := `{"workdir":".autoloop/state/wd","binding":"b.md","shell":"/bin/bash","agent":{"cmd":"claude -p","permission_mode":"auto"}}`
 
 	cfg, err := LoadConfig(write(base))
 	if err != nil {
@@ -26,7 +26,7 @@ func TestVerifyTimeoutConfig(t *testing.T) {
 		t.Fatalf("缺省应为 300s，得 %v", got)
 	}
 
-	cfg, err = LoadConfig(write(`{"workdir":"wd","binding":"b.md","shell":"/bin/bash","verify_timeout_sec":1200,"agent":{"cmd":"claude -p","permission_mode":"auto"}}`))
+	cfg, err = LoadConfig(write(`{"workdir":".autoloop/state/wd","binding":"b.md","shell":"/bin/bash","verify_timeout_sec":1200,"agent":{"cmd":"claude -p","permission_mode":"auto"}}`))
 	if err != nil {
 		t.Fatalf("合法 verify_timeout_sec 被拒: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestVerifyTimeoutConfig(t *testing.T) {
 		t.Fatalf("1200 应生效，得 %v", got)
 	}
 
-	if _, err := LoadConfig(write(`{"workdir":"wd","binding":"b.md","shell":"/bin/bash","verify_timeout_sec":-1,"agent":{"cmd":"claude -p","permission_mode":"auto"}}`)); err == nil {
+	if _, err := LoadConfig(write(`{"workdir":".autoloop/state/wd","binding":"b.md","shell":"/bin/bash","verify_timeout_sec":-1,"agent":{"cmd":"claude -p","permission_mode":"auto"}}`)); err == nil {
 		t.Fatal("负值必须被拒")
 	}
 }

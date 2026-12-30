@@ -184,7 +184,7 @@ func TestGoalResumeCheck(t *testing.T) {
 func TestE2EGoalCodexInit(t *testing.T) {
 	bin := buildDriver(t)
 	root := t.TempDir()
-	path := filepath.Join(root, "perf.json")
+	path := filepath.Join(root, ".autoloop", "config", "perf.json")
 	if code, out := cliRun(t, bin, "-c", path, "init", "--provider", "codex", "--goal", "加速", "--verify", "echo check >> calls; test -f ready"); code != 0 {
 		t.Fatal(out)
 	}

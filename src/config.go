@@ -52,7 +52,7 @@ type Config struct {
 	Workdir       string
 	Binding       string
 	Shell         string
-	Root          string // 项目根 = 配置文件所在目录（绝对路径）；格子命令与会话的 cwd
+	Root          string // 项目根由 projectRoot 解析（绝对路径）；格子命令与会话的 cwd
 	Env           map[string]string
 	Agent         AgentCfg
 	Admit         *AdmitCfg
@@ -146,6 +146,10 @@ type rawAdmit struct {
 
 // LoadConfig 读并校验配置文件；错误全部累积后一次返回。
 func LoadConfig(path string) (Config, error) {
+	root, err := configRoot(path)
+	if err != nil {
+		return Config{}, err
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
@@ -374,17 +378,18 @@ func LoadConfig(path string) (Config, error) {
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("config has %d problem(s):\n  - %s", len(errs), joinErrors(errs))
 	}
-	// 项目根 = 配置文件所在目录：格子命令、短会话、preflight 都以它为 cwd，
+	// 项目根由 projectRoot 解析：格子命令、短会话、preflight 都以它为 cwd，
 	// 相对路径（绑定里的管线命令、补格 queue add 的 -c）全部落在这里
-	absCfg, err := filepath.Abs(path)
-	if err == nil {
-		cfg.Root = filepath.Dir(absCfg)
-	}
-	// 相对路径以配置文件所在目录为基准——从任何目录调 run/status 都指向同一份状态
+	cfg.Root = root
+	// 相对路径以项目根为基准——从任何目录调 run/status 都指向同一份状态
 	for _, p := range []*string{&cfg.Workdir, &cfg.Binding, &cfg.RulesFile, &cfg.LessonsFile} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(cfg.Root, *p)
 		}
+	}
+	rel, err := filepath.Rel(filepath.Join(root, ".autoloop", "state"), cfg.Workdir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return Config{}, fmt.Errorf("%s (workdir=%s)", migration, cfg.Workdir)
 	}
 	// 角色专用纪律册同口径
 	for _, ov := range cfg.Agents {
