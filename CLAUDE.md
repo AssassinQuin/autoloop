@@ -42,7 +42,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **主对话裁决**。插件使用 `run --supervised` 并保持结果通道。退出 3 或收到 `AUTOLOOP_DECISION_REQUIRED` 时由发起对话核实和裁决，不自动续跑。普通 run 保持历史退出码。见设计 §16。
 
-**通知（`notify.go`，§16）**：配置 `notify` 命令 + `report_minutes`，事件点（cell-done/cell-red/stopped/retro/report）把一行 JSON 从 stdin 交给命令；通知失败不停循环，记 journal `notify-fail`。项目用它接系统通知、webhook 或每事件点的 git 自动同步（脚本放各项目 workdir，不入库）。
+**通知（§16）**。自定义命令接收完整 JSON。个人微信 PushPlus 只允许结构化摘要。变更接收方须重新确认，测试用模拟 HTTP，未获授权不执行 notify-test --send。通知异常写 notify-fail，保留主对话裁决。
 
 格边界核对已确认的配置和规范，变更后暂停等待新确认。报告频率可热改。
 

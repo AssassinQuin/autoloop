@@ -47,6 +47,7 @@ type AdmitCfg struct {
 
 // Config 是 autoloop.json 的解析结果。
 type Config struct {
+	PushPlus       *PushPlusConfig
 	StandardsFiles []string
 	QualityChecks  map[string]string
 	DefaultVerify  string
@@ -87,6 +88,7 @@ const (
 )
 
 type rawConfig struct {
+	PushPlus         *PushPlusConfig      `json:"pushplus"`
 	StandardsFiles   []string             `json:"standards_files"`
 	QualityChecks    map[string]string    `json:"quality_checks"`
 	DefaultVerify    string               `json:"default_verify"`
@@ -172,7 +174,7 @@ func LoadConfig(path string) (Config, error) {
 		"workdir": true, "binding": true, "shell": true, "env": true, "agent": true,
 		"standards_files": true, "quality_checks": true, "admit": true, "preflight": true, "min_window": true, "max_attempts": true, "max_retries": true,
 		"lessons_file": true, "rules_file": true,
-		"retro_every": true, "max_retros": true, "notify": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
+		"retro_every": true, "max_retros": true, "notify": true, "pushplus": true, "report_minutes": true, "max_cost_usd": true, "verify_timeout_sec": true,
 		"default_verify": true, "agents": true, "goal": true,
 	}
 	if _, legacy := keys["max_cost_usd"]; legacy {
@@ -198,6 +200,7 @@ func LoadConfig(path string) (Config, error) {
 		value any
 		known map[string]bool
 	}{
+		{"pushplus", keys["pushplus"], map[string]bool{"instance": true, "targets": true}},
 		{"agent", keys["agent"], globalAgentKnown},
 		{"goal", keys["goal"], map[string]bool{"require_distinct_models": true, "milestones": true, "defer_if_clean": true, "review": true, "task_checks": true, "objective": true, "verify": true, "checks": true, "direction": true, "max_rounds": true, "max_stalled": true}},
 		{"admit", keys["admit"], map[string]bool{
@@ -333,6 +336,12 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Sprintf("max_retros: must be >= 0, got %d", *raw.MaxRetros))
 		} else {
 			cfg.MaxRetros = *raw.MaxRetros
+		}
+	}
+	cfg.PushPlus = raw.PushPlus
+	if cfg.PushPlus != nil {
+		if err := cfg.PushPlus.validate(); err != nil {
+			errs = append(errs, err.Error())
 		}
 	}
 	if raw.Notify != nil {

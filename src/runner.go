@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,8 @@ import (
 // runner 持有一轮 run 的全部状态。queue 之外的字段不入盘（重启归零是可接受的口径：
 // 连续 infra 计数跨重启清零意味着重启本身就证明了进程断过一次）。
 type runner struct {
+	runID            string
+	pushTransport    http.RoundTripper
 	supervised       bool
 	decisionRequired bool
 	cfg              Config
@@ -700,6 +703,9 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 	if err := os.Remove(filepath.Join(cfg.Workdir, "NEEDS-ATTENTION.md")); err == nil {
 		r.logf("清除旧 NEEDS-ATTENTION.md")
 	}
+	if err := r.startPushPlus(); err != nil {
+		return err
+	}
 	prepared := false
 	for {
 		r.checkBinarySwap()
@@ -716,6 +722,7 @@ func runObjective(ctx context.Context, cfgPath, objective string, supervised boo
 		}
 		if r.cfg.Goal == nil && r.cfg.MinWindow == 0 && len(r.queue.Cells) > 0 && r.queue.Next() == nil && r.queue.BlockedHead() == "" && r.queue.LiveCount() == 0 {
 			r.logf("队列已完成")
+			r.sendPushPlus(NotifyEvent{Event: "queue-done"})
 			return nil
 		}
 		if reason := r.budgetExceeded(); reason != "" && r.cfg.Goal == nil {

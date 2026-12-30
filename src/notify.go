@@ -1,5 +1,4 @@
-// 通知与定期报告：结构化事件以一行 JSON 从 stdin 交给配置的
-// notify 命令，cwd 在项目根。驱动器不挑渠道（osascript、toast、webhook 都是项目配置）。
+// 自定义命令保留完整 JSON，个人微信只接收选定事件的摘要。
 // 通知不是闸门：失败或超时不停循环——记 journal（notify-fail）并打一行日志，不静默。
 package main
 
@@ -19,6 +18,8 @@ const notifyTimeout = 30 * time.Second
 
 // NotifyEvent 是交给通知命令的结构化事件（一行 JSON，stdin）。
 type NotifyEvent struct {
+	Instance         string `json:"instance,omitempty"`
+	RunID            string `json:"run_id,omitempty"`
 	DecisionRequired bool   `json:"decision_required,omitempty"`
 	Question         string `json:"question,omitempty"`
 	AttentionPath    string `json:"attention_path,omitempty"`
@@ -37,8 +38,26 @@ type NotifyEvent struct {
 	Panel            string `json:"panel,omitempty"`  // 当前面板文本
 }
 
-// sendNotify 把事件交给通知命令。cfg.Notify 为空=关，直接返回。
+// 两个出口独立执行，部分失败须明确告知主对话。
 func (r *runner) sendNotify(ev NotifyEvent) string {
+	push := r.sendPushPlus(ev)
+	if r.cfg.Notify == "" {
+		return push
+	}
+	cmd := r.sendCommand(ev)
+	if push == "unconfigured" || push == "filtered" {
+		return cmd
+	}
+	if cmd == "failed" && push == "failed" {
+		return "failed"
+	}
+	if cmd == "command_ok" && push == "accepted" {
+		return "accepted"
+	}
+	return "partial"
+}
+
+func (r *runner) sendCommand(ev NotifyEvent) string {
 	if r.cfg.Notify == "" {
 		return "unconfigured"
 	}
@@ -134,6 +153,10 @@ func (r *runner) stopWithEvidence(reason, detail string, cell *Cell, logPath str
 	if err := os.WriteFile(path, []byte(b.String()), 0600); err != nil {
 		fmt.Fprintf(os.Stderr, "无法保存裁决现场：%v\n", err)
 		ev.AttentionPath = ""
+	}
+	if r.cfg.PushPlus != nil {
+		ev.Instance = r.cfg.PushPlus.Instance
+		ev.RunID = r.runID
 	}
 	ev.NotifyStatus = r.sendNotify(ev)
 	if !r.decisionRequired {

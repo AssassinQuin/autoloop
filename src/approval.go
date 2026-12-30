@@ -140,6 +140,9 @@ func cmdApproval(action string, args []string) error {
 	if cfg.Admit != nil {
 		fmt.Printf("机器准入 %s\n", cfg.Admit.Cmd)
 	}
+	if cfg.PushPlus != nil {
+		fmt.Printf("%s · 定期报告间隔 %d 分钟（0 关闭） · 通过第三方发送任务编号、进度、停止原因和裁决提示。请核对接收方。\n", cfg.PushPlus.summary(), cfg.ReportMinutes)
+	}
 	if cfg.Notify != "" {
 		fmt.Println("已配置通知命令，请核对配置的 notify 及接收方。")
 	}

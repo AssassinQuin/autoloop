@@ -18,7 +18,7 @@
 | Git for Windows | `bash --version` | 有版本行 |
 | Claude Code CLI 已装已登录 | `claude -p --version` | 打印版本号（如 `2.x.x (Claude Code)`），退出码 0 |
 | 插件已安装 | `/plugin` 界面里 autoloop 为 enabled | — |
-| 驱动器 exe 在手 | 从插件安装目录（或拷贝过来的 `dist/autoloop/bin/`）找到 `autoloop.exe` | `./autoloop.exe` 无参数运行打印 usage：`usage: autoloop [-c <config>] init|review|confirm|validate|preflight|queue|run|status|stop|version` |
+| 驱动器 exe 在手 | 从插件安装目录（或拷贝过来的 `dist/autoloop/bin/`）找到 `autoloop.exe` | `./autoloop.exe` 无参数运行打印 usage：`usage: autoloop [-c <config>] init|review|confirm|validate|preflight|queue|run|status|stop|notify-test|version` |
 
 ```bash
 mkdir -p ~/autoloop-smoke/evidence && cd ~/autoloop-smoke

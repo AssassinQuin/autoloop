@@ -97,6 +97,14 @@ func cmdValidate(args []string) error {
 
 	// 逐角色探测实际命令，纯 Codex 环境不依赖 Claude。
 	fmt.Println(capabilityReport(cfg))
+	if cfg.PushPlus != nil {
+		for _, target := range cfg.PushPlus.Targets {
+			alias, _, _ := strings.Cut(target, ":")
+			if _, err := pushToken(alias); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+	}
 	agents := []AgentCfg{cfg.Agent}
 	for _, role := range roleNames(cfg) {
 		a := effectiveAgent(cfg, &Cell{Agent: role})
@@ -390,13 +398,16 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Println("机器守护：关")
 	}
+	if cfg.PushPlus != nil {
+		fmt.Printf("通知：%s · 定期报告间隔 %d 分钟（0 关闭）\n", cfg.PushPlus.summary(), cfg.ReportMinutes)
+	}
 	if cfg.Notify != "" {
 		if cfg.ReportMinutes > 0 {
 			fmt.Printf("通知：%s（定期报告每 %d 分钟）\n", cfg.Notify, cfg.ReportMinutes)
 		} else {
 			fmt.Printf("通知：%s\n", cfg.Notify)
 		}
-	} else {
+	} else if cfg.PushPlus == nil {
 		fmt.Println("通知：关")
 	}
 	if cfg.Goal == nil && q.Goal != nil {
