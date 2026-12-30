@@ -1,6 +1,6 @@
 # autoloop
 
-**给出目标和验收命令，autoloop 自动拆任务、执行、复测，并根据结果调整下一步。** 可以让 Claude Code 规划、Codex 执行，也可以全程使用同一个后端。已有手工队列仍按原方式运行。
+**给出目标和验收命令，autoloop 自动拆任务、执行、复测，并根据结果调整下一步。** 可以让 Claude Code 规划、Codex 执行，也可以全程使用同一个后端。升级到 0.10 后，已有队列首次运行也需确认项目约定。
 
 ## 快速开始
 
@@ -8,6 +8,9 @@
 
 ```sh
 autoloop init --provider codex --verify 'bash scripts/check-login.sh'
+autoloop review "完成登录模块并通过集成测试"
+# 用户确认上面的方案后，将 REVIEW_ID 替换成输出的 review-id
+autoloop confirm REVIEW_ID "完成登录模块并通过集成测试"
 autoloop validate
 autoloop run "完成登录模块并通过集成测试"
 autoloop status
@@ -15,7 +18,17 @@ autoloop status
 
 默认后端是 Claude Code。首次运行把目标保存到独立工作目录，之后用 `autoloop run` 续跑。若已达标，直接读取报告，无需再调用模型。一个工作目录绑定一个目标，换目标用新的配置名，如 `autoloop -c .autoloop/config/next.json init --verify '...'`。验收脚本需要覆盖目标功能，已有测试全绿时驱动会直接结束。
 
-需要手工排队时只运行 `autoloop init`，然后使用 `queue add` 和 `run`。默认排空即停，显式设置 `min_window` 为 2 以上才自动补格。旧配置保留已写入的窗口值，设为 0 可关闭。
+需要手工排队时只运行 `autoloop init`，然后依次使用 `queue add`、`review`、`confirm` 和 `run`。默认排空即停，显式设置 `min_window` 为 2 以上才自动补格。旧配置保留已写入的窗口值，设为 0 可关闭。
+
+## 首次运行前确认项目约定
+
+只有明确要求使用 AutoLoop 跑任务时，主对话才启动它。初始化展示草案，不启动任务。主对话结合当前请求、项目规则、测试入口和相关用户记忆，说明来源、推断和具体实例。可用 `init --preferences '用户要求：用 Go 标准库，发布由主对话负责'` 提供非敏感摘要，已有项目编辑本地 binding.md。驱动器不会读取聊天记录。
+
+例如，调整 Go 命令的退出码时，先补失败测试，在注释中解释重试边界，同步 README 的命令示例。将额外规则文件列入 `standards_files`，环境检查列入 `preflight`，需要强制执行的命令可配置为 `"quality_checks": {"test":"go test ./...", "vet":"go vet ./..."}`。技术栈推断的示例不会自动执行。
+
+确认前核对目标、范围、各角色模型、权限、MCP、检查命令、预算和交付流程。首次使用或约定改变时，主对话展示清单并等待用户明确同意，再代为执行 confirm。原样续跑直接沿用。旧版没有确认记录，需要先 review。确认编号只用于核对本地方案是否变化，不能鉴别确认人身份。已有目标更换时仍需独立工作目录。review 输出含项目绑定和命令，请勿填入凭据。
+
+所有 run 在清除 STOP 和执行预检前校验确认记录。预检失败不消耗任务次数。托管模式的开发角色还必须提供目标、代码、注释、文档、测试、流程六项自检证据。驱动器检查格式与缺项，正确性依靠质量检查、任务验收与审阅。未配置质量检查时会明确提醒。
 
 ## 将未解决的问题交回主对话
 
@@ -35,6 +48,9 @@ autoloop status
 autoloop -c .autoloop/config/perf.json init --provider codex \
   --goal '将接口 P95 降到 200 ms 以内，保持回归测试通过' \
   --verify 'bash scripts/check-p95.sh' --direction min
+autoloop -c .autoloop/config/perf.json review
+# 用户确认后替换 REVIEW_ID
+autoloop -c .autoloop/config/perf.json confirm REVIEW_ID
 autoloop -c .autoloop/config/perf.json validate
 autoloop -c .autoloop/config/perf.json run
 autoloop -c .autoloop/config/perf.json status --models
@@ -105,7 +121,7 @@ autoloop -c .autoloop/config/perf.json status --models
 
 ## 任务队列模式
 
-自主循环执行插件：负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格启动独立的 Claude Code 或 Codex CLI 进程，做完即退。一格是否完成只由该格声明的验证命令判定，模型没有任何入口把一格标成完成。
+自主循环执行插件：负责人离开期间，外部 Go 驱动器按队列逐格执行长跑任务，每格启动独立的 Claude Code 或 Codex CLI 进程，做完即退。完成一格必须通过配置的质量检查和任务验证，模型没有任何入口把一格标成完成。
 
 循环不在一个越来越长的会话里转，所以规则每格全文重读、不随时间衰减；等几小时后台任务的期间零模型调用，任务结束由驱动器接手下一步。红了不跳格：重试到上限或遇到基础设施故障就整条循环停下，写 `NEEDS-ATTENTION.md` 等人。
 
@@ -180,6 +196,9 @@ autoloop init --provider codex
 # 填写 .autoloop/state/binding.md，明确任务来源、验收标准和停止条件
 autoloop validate
 autoloop queue add --kind agent --agent worker --title "补测试" --brief "给配置解析补边界测试" --verify "go test ./..." tests-1
+autoloop review
+# 用户确认后替换 REVIEW_ID
+autoloop confirm REVIEW_ID
 autoloop run
 ```
 
@@ -335,7 +354,7 @@ autoloop status
 - **verify 闸门墙钟**（`verify_timeout_sec`）：验证命令的硬上限（秒，缺省 300）；超时是格子红，红因记 `verify timeout (limit X)` 与退出码红区分。
 - **agent 角色注册表与模型分层**（`agents`）：内置角色 `worker`（执行缺省）/ `planner`（补格/拆解/复盘缺省）各配一个 `model` 即完成分层——同一后端内，格子 `model` > 验收重试 `retry_model` > 角色 `model` > `agent.model`。让贵的模型动任务结构，便宜的模型干执行。另可按项目自定义任意角色，每个角色是 `agent` 段的稀疏覆盖（模型、轮数、工具、墙钟预算……）外加 `rules_file` 专用纪律册；格子用 `queue add --agent <角色>` 指定。例：`coder` 配强模型全工具、`docs` 配中档模型+文风纪律册、`infra` 配低轮数。未知角色发车前当场拒。
 - **拆解格**：`queue add --decompose` 给大任务打标记——轮到执行前驱动器先派拆解会话，把大格拆成带各自验证命令的子格（`<原id>-pN`），「不值得拆」也是合法结论。每格至多拆一次。
-- **普通队列运行中热改**：autoloop.json 的运行参数键（verify 上限/复盘节奏/通知/agents/mcp_allow/subagent_mcp）格边界热重载，免停改配；`autoloop version`、run 启动日志、每格提示词三处自报二进制的版本与 commit——排障以运行二进制自报为准。运行中二进制文件被换（重新构建/更新插件），格边界播报一次，停机后下次 run 生效。
+- 格边界重新核对执行约定，变更后暂停等待用户确认。报告频率可热改。
 
 ## 故障处理
 
