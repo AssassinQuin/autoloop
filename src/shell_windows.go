@@ -31,3 +31,7 @@ func killProcGroup(p *os.Process) {
 		_ = p.Kill()
 	}
 }
+
+func detachDriver(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | 0x08000000} // CREATE_NO_WINDOW
+}

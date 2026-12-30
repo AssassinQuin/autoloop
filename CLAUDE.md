@@ -40,7 +40,7 @@ claude plugin validate . && claude plugin validate ./dist/autoloop   # 插件清
 
 **agent 角色注册表（§19）**：`agents` 段角色名 → `agent` 段稀疏覆盖 + 可选 `rules_file` 角色专用纪律册。格子 `agent` 字段（`--agent`）指定角色，未写按 kind 缺省（run/agent→worker，refill/retro/plan→planner）；生效参数 = agent 底座 + 同后端角色覆盖（`effectiveAgent`/`resolveRulesPath`，`agent.go`）。未知角色在入队、启动和发车时检查。显式 `--handoff <前格ID>` 只在来源验收通过后传递证据，详见 §19。
 
-**主对话裁决**。插件使用 `run --supervised` 并保持结果通道。退出 3 或收到 `AUTOLOOP_DECISION_REQUIRED` 时由发起对话核实和裁决，不自动续跑。普通 run 保持历史退出码。见设计 §16。
+**主对话裁决**。宿主后台执行 `run --supervised` 并回传结果。无原生回调时用 --background 和 status --ticket 配合已授权的异步检查。主对话核验启动后释放，不循环等待。退出 3 或收到 `AUTOLOOP_DECISION_REQUIRED` 时由发起对话核实和裁决，不自动续跑。普通 run 保持历史退出码。见设计 §16。
 
 **通知（§16）**。自定义命令接收完整 JSON。ClawBot 和 PushPlus 只发送结构化摘要。ClawBot 私聊限绑定人查列表、查状态、按运行编号请求停止。AUTOLOOP_WX_LISTENER_WARNING 由主对话核实并决定是否打开监听，项目继续运行。变更接收方须重新确认，测试用模拟 HTTP，未获授权不执行 notify-test --send。通知异常写 notify-fail，保留主对话裁决。
 

@@ -38,16 +38,30 @@ func cmdRun(args []string) error {
 	if supervised {
 		args = args[1:]
 	}
+	background := supervised && len(args) > 0 && args[0] == "--background"
+	worker := supervised && len(args) > 0 && args[0] == "--background-worker"
+	if background || worker {
+		args = args[1:]
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(args) > 1 || len(args) == 1 && (strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-")) {
-		return fmt.Errorf("usage: run [--supervised] [objective]")
+		return fmt.Errorf("usage: run [--supervised [--background]] [objective]")
+	}
+	if background {
+		return startBackground(args)
+	}
+	if worker {
+		fmt.Fprintf(os.Stderr, "AUTOLOOP_WORKER_PID %d\n", os.Getpid())
 	}
 	err := runObjective(ctx, cfgPath, strings.Join(args, ""), supervised)
 	if supervised && err != nil && err != errDecisionRequired {
 		// 启动失败时配置或锁可能不可用，不触碰其他实例的现场。
 		emitDecision(NotifyEvent{Event: "stopped", Reason: "startup", ConfigPath: cfgPath, Detail: err.Error(), DecisionRequired: true, Question: decisionQuestion("startup"), NotifyStatus: "not_attempted"})
 		return errDecisionRequired
+	}
+	if worker && err == nil {
+		fmt.Fprintln(os.Stderr, "AUTOLOOP_WORKER_EXIT 0")
 	}
 	return err
 }
@@ -363,12 +377,16 @@ func queueAdd(cfg Config, q *Queue, queuePath string, argv []string) error {
 
 func cmdStatus(args []string) error {
 	fs := newFlagSet("status")
+	ticket := fs.String("ticket", "", "核对后台任务退出与裁决")
 	models := fs.Bool("models", false, "按后端、角色和请求模型统计 Token 与验收失败次数")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: status [--models]")
+	if fs.NArg() != 0 || *models && *ticket != "" {
+		return fmt.Errorf("usage: status [--models | --ticket run-ID]")
+	}
+	if *ticket != "" {
+		return ticketStatus(*ticket)
 	}
 	cfg, err := loadConfig(cfgPath, true)
 	if err != nil {

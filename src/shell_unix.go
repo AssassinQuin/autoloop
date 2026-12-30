@@ -22,3 +22,5 @@ func killProcGroup(p *os.Process) {
 		_ = p.Kill()
 	}
 }
+
+func detachDriver(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
