@@ -118,7 +118,7 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 
 「补格」任务的验证由驱动器内置（活格数达到 `min_window`）；补不出来不算红，记「无可补」后继续排空队列。
 
-**监督运行**。宿主把 run --supervised 作为后台任务并回传退出事件。没有原生回调时可用 run --supervised --background 和 status --ticket 配合宿主异步检查，详见 §16。
+**监督运行**。默认 run --supervised --background，读取一次启动结果即交接。只有宿主支持跨轮回传才改用宿主后台任务直接执行 run --supervised，详见 §16。
 
 **格子命令和短会话的工作目录是项目根**（配置文件 `autoloop.json` 所在目录）；`workdir` 只放驱动器自己的状态文件。
 
@@ -283,9 +283,9 @@ run 在清理 STOP 前检查确认记录，格边界复核配置和规范。预�
 - `retro`：复盘结束，带改动摘要（第 15 节）。
 - `report`：定期进度报告——当前面板 + 最近几条 journal。墙钟间隔 `report_minutes`（配置，0=关）；驱动器单线程，「定期」以格为界：每格结束与 admit 等待循环每轮检查间隔，超了就发。纯驱动器动作，零模型调用，不破目标 3。
 
-**主对话裁决**。可恢复的错误先走原有重试和修订。需要裁决的停机先写现场，再发带 decision_required、question 的 stopped 通知，并在 stderr 返回 AUTOLOOP_DECISION_REQUIRED 和单行 JSON。监督模式退出 3，启动失败时直接返回请求，避免触碰其他实例。正常排空、stop-file 和 stop_if 命中不触发裁决。监督模式遇 GIVEUP 不自动搁置，热载或重读失败停机，stop_if 只有退出 1 才表示继续。主对话不阻塞等待。优先由宿主管理后台任务并回传结果。
+**主对话裁决**。可恢复的错误先走原有重试和修订。需要裁决的停机先写现场，再发带 decision_required、question 的 stopped 通知，并在 stderr 返回 AUTOLOOP_DECISION_REQUIRED 和单行 JSON。监督模式退出 3，启动失败时直接返回请求，避免触碰其他实例。正常排空、stop-file 和 stop_if 命中不触发裁决。监督模式遇 GIVEUP 不自动搁置，热载或重读失败停机，stop_if 只有退出 1 才表示继续。主对话不阻塞等待。当前轮内的通知不能替代跨轮回传。
 
-**后台票据**。无原生回调时，--background 让独立子进程执行同一监督流程，标准流与启动器隔离。每次启动独占项目 .autoloop/supervision 下按配置名分组的票据目录。driver.log 保存 stdout，events.log 保存 PID、stderr 和正常退出标记。status --ticket 只读本次记录，回放裁决并返回 3，缺失可靠退出结果且 PID 不存活时报告 monitor-lost。宿主须另有已授权的异步检查将结果送回发起对话，见 README。CLI 不创建定时任务，也不能唤醒已结束的聊天。
+**后台票据**。无原生回调时，--background 让独立子进程执行同一监督流程，标准流与启动器隔离。每次启动独占项目 .autoloop/supervision 下按配置名分组的票据目录。driver.log 保存 stdout，events.log 保存 PID、stderr 和正常退出标记。status --ticket 只读本次记录，回放裁决并返回 3，缺失可靠退出结果且 PID 不存活时报告 monitor-lost。已有授权的异步检查可将结果送回发起对话。无法跨轮回传时交出票据并说明限制，下次接手先查结果，见 README。CLI 不创建定时任务，也不能唤醒已结束的聊天。
 
 **失败处理**：通知命令失败或超时不停循环——通知不是闸门；但记 journal（类别 `notify-fail`）并打一行日志，不静默。
 
